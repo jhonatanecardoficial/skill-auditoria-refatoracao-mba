@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import joinedload
 
 from database import db
@@ -16,6 +16,7 @@ from utils.helpers import (
 )
 
 logger = logging.getLogger(__name__)
+VALID_ROLES = ("user", "manager", "admin")
 
 
 class UserController:
@@ -96,8 +97,18 @@ class UserController:
             return {"error": "Erro ao criar usuário"}, 500
 
     @staticmethod
-    def update_user(user_id: int, data: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
-        """Atualiza os dados de um usuário existente."""
+    def update_user(
+        user_id: int, data: Dict[str, Any], actor: Optional[User] = None
+    ) -> Tuple[Dict[str, Any], int]:
+        """Atualiza os dados de um usuário existente com checagem de propriedade/papel."""
+        if actor is None:
+            return {"error": "Token de autenticação não fornecido"}, 401
+
+        if actor.role != "admin" and actor.id != user_id:
+            return {
+                "error": "Acesso negado: requer permissão do próprio usuário ou de um administrador"
+            }, 403
+
         user = db.session.get(User, user_id)
         if not user:
             return {"error": "Usuário não encontrado"}, 404
@@ -105,8 +116,23 @@ class UserController:
         if not data:
             return {"error": "Dados inválidos"}, 400
 
+        if "role" in data and data["role"] != user.role:
+            if actor.role != "admin":
+                return {"error": "Alteração de papel não permitida para este usuário"}, 403
+            if data["role"] not in VALID_ROLES:
+                return {"error": "Papel inválido"}, 400
+
+        if "active" in data and bool(data["active"]) != bool(user.active):
+            if actor.role != "admin":
+                return {
+                    "error": "Alteração de status de conta restrita a administradores"
+                }, 403
+
         if "name" in data:
-            user.name = sanitize_string(str(data["name"])) or ""
+            clean_name = sanitize_string(str(data["name"])) or ""
+            if not clean_name:
+                return {"error": "Nome inválido"}, 400
+            user.name = clean_name
 
         if "email" in data:
             eml = sanitize_string(str(data["email"])) or ""
@@ -120,14 +146,14 @@ class UserController:
 
         if "password" in data:
             pwd = data["password"]
-            if len(pwd) < MIN_PASSWORD_LENGTH:
+            if not isinstance(pwd, str) or len(pwd) < MIN_PASSWORD_LENGTH:
                 return {"error": "Senha muito curta"}, 400
             user.set_password(pwd)
 
-        if "role" in data and data["role"] != user.role:
-            return {"error": "Alteração de papel não permitida neste endpoint"}, 403
+        if "role" in data and actor.role == "admin":
+            user.role = data["role"]
 
-        if "active" in data:
+        if "active" in data and actor.role == "admin":
             user.active = bool(data["active"])
 
         try:
@@ -139,8 +165,18 @@ class UserController:
             return {"error": "Erro ao atualizar"}, 500
 
     @staticmethod
-    def delete_user(user_id: int) -> Tuple[Dict[str, Any], int]:
-        """Remove o usuário e suas tarefas associadas."""
+    def delete_user(
+        user_id: int, actor: Optional[User] = None
+    ) -> Tuple[Dict[str, Any], int]:
+        """Remove o usuário e suas tarefas associadas mediante autorização do próprio usuário ou admin."""
+        if actor is None:
+            return {"error": "Token de autenticação não fornecido"}, 401
+
+        if actor.role != "admin" and actor.id != user_id:
+            return {
+                "error": "Acesso negado: requer permissão do próprio usuário ou de um administrador"
+            }, 403
+
         user = db.session.get(User, user_id)
         if not user:
             return {"error": "Usuário não encontrado"}, 404

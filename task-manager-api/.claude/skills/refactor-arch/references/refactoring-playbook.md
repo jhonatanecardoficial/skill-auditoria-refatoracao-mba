@@ -377,26 +377,77 @@ def reset_database_route():
     return admin_controller.reset_database()
 ```
 
-### Caso C: Proibição Estrita de Mass Assignment / Auto-elevação de Privilégio em Cadastro Público
-O papel de administrador (`admin`) **NUNCA** pode ser aceito a partir do payload JSON de endpoints públicos de criação (`POST /usuarios`, `POST /users`) ou auto-alterado em rotas públicas de atualização (`PUT /users/:id`). Caso contrário, qualquer usuário anônimo se registra como `admin`, faz login e ganha acesso irrestrito aos endpoints administrativos.
+### Caso C: Proibição Estrita de Mass Assignment, Auto-elevação de Privilégio e Account Takeover (`@require_self_or_admin`)
+O papel de administrador (`admin`) **NUNCA** pode ser aceito a partir do payload JSON de endpoints públicos de criação (`POST /usuarios`, `POST /users`). Além disso, **nunca deixe rotas de edição ou exclusão de usuário (`PUT /users/:id`, `DELETE /users/:id`) sem autenticação**: bloquear apenas o campo `role` sem exigir token do próprio usuário ou de um administrador permite que qualquer anônimo troque o e-mail ou a senha de um administrador existente (*Account Takeover*) e faça login como admin.
 
 ```python
-# ANTES (VULNERÁVEL - Mass Assignment / Privilege Escalation):
+# ANTES (VULNERÁVEL - Mass Assignment + PUT/DELETE sem autenticação):
 def criar_usuario():
     dados = request.get_json(silent=True) or {}
     tipo = str(dados.get("tipo", "cliente")).strip()  # BRECHA CRÍTICA!
     novo_id = UsuarioModel.criar(nome, email, senha, tipo)
 
-# DEPOIS (SEGURO - Papel de menor privilégio imposto no servidor):
+@user_bp.route("/users/<int:user_id>", methods=["PUT"])
+def update_user_inseguro(user_id: int):
+    # Mesmo bloqueando 'role', qualquer anônimo altera email/senha do admin (id=1)!
+    ...
+
+# DEPOIS (SEGURO - Papel fixo no cadastro + @require_self_or_admin em PUT/DELETE):
 def criar_usuario():
     dados = request.get_json(silent=True) or {}
     # Campo 'tipo'/'role' do payload público é completamente ignorado
     novo_id = UsuarioModel.criar(nome, email, senha, tipo="cliente")
 
-# Em rotas PUT /users/:id sem autenticação administrativa:
-if "role" in data and data["role"] != user.role:
-    return {"error": "Alteração de papel não permitida neste endpoint"}, 403
+# middlewares/auth_middleware.py
+def require_self_or_admin(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        auth_header = request.headers.get("Authorization", "")
+        if not auth_header.startswith("Bearer "):
+            return jsonify({"error": "Token de autenticação não fornecido"}), 401
+        token = auth_header.split(" ", 1)[1].strip()
+        user_data = verify_auth_token(token)
+        if not user_data:
+            return jsonify({"error": "Token inválido ou expirado"}), 401
+        db_user = db.session.get(User, user_data.get("id")) if user_data.get("id") is not None else None
+        if not db_user:
+            return jsonify({"error": "Token inválido ou usuário inexistente"}), 401
+        if not db_user.active:
+            return jsonify({"error": "Usuário inativo"}), 403
+        target_user_id = kwargs.get("user_id")
+        if db_user.role != "admin" and db_user.id != target_user_id:
+            return jsonify({"error": "Acesso negado: requer permissão do próprio usuário ou de um administrador"}), 403
+        g.current_user = db_user
+        return f(*args, **kwargs)
+    return decorated
+
+# routes/user_routes.py
+@user_bp.route("/users/<int:user_id>", methods=["PUT"])
+@require_self_or_admin
+def update_user(user_id: int):
+    payload = request.get_json(silent=True) or {}
+    data, status = UserController.update_user(user_id, payload, actor=g.current_user)
+    return jsonify(data), status
+
+@user_bp.route("/users/<int:user_id>", methods=["DELETE"])
+@require_self_or_admin
+def delete_user(user_id: int):
+    data, status = UserController.delete_user(user_id, actor=g.current_user)
+    return jsonify(data), status
+
+# controllers/user_controller.py (em update_user após autenticação):
+if "role" in data and data["role"] != user.role and actor.role != "admin":
+    return {"error": "Alteração de papel não permitida para este usuário"}, 403
+if "active" in data and bool(data["active"]) != bool(user.active) and actor.role != "admin":
+    return {"error": "Alteração de status de conta restrita a administradores"}, 403
 ```
+
+> **Checklist de Verificação de Impact (`Impact-Closure Verification`):**
+> Após refatorar, confirme na prática que:
+> 1. Anônimo tentando `PUT /users/<admin_id>` ou `DELETE /users/<admin_id>` recebe `401`.
+> 2. Usuário comum autenticado tentando `PUT`/`DELETE` na conta de outro usuário (ou do admin) recebe `403`.
+> 3. Usuário comum tentando alterar o próprio `role` (ou `active`) autenticado recebe `403`.
+> 4. O `Impact` original de cada finding `CRITICAL` não se reproduz por nenhum caminho alternativo.
 
 ### Caso D: Trava de Ambiente Fail-Closed (Bloqueio Quando `ENVIRONMENT` Não Estiver Definido)
 Quando `ENVIRONMENT` (ou `NODE_ENV`) não estiver definido na máquina ou container, a aplicação DEVE assumir modo restritivo (`"production"`) para impedir exposição acidental de operações administrativas em deploys reais.

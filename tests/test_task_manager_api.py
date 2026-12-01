@@ -273,16 +273,6 @@ class TestTaskManagerAPIRealE2E(unittest.TestCase):
         self.assertNotIn("password", created_u)
         uid = created_u["id"]
 
-        # Tentativa de escalar privilégio via PUT -> 403 Forbidden
-        st_esc, _ = _http_json(
-            self.base_url, "PUT", f"/users/{uid}", {"role": "admin"}
-        )
-        self.assertEqual(st_esc, 403)
-
-        st_verify, verified_u = _http_json(self.base_url, "GET", f"/users/{uid}")
-        self.assertEqual(st_verify, 200)
-        self.assertEqual(verified_u["role"], "user")
-
         st_log, d_log = _http_json(
             self.base_url,
             "POST",
@@ -293,6 +283,51 @@ class TestTaskManagerAPIRealE2E(unittest.TestCase):
         self.assertIn("token", d_log)
         self.assertFalse(d_log["token"].startswith("fake-jwt-token-"))
         self.assertIn(".", d_log["token"])
+        attacker_token = d_log["token"]
+        attacker_headers = {"Authorization": f"Bearer {attacker_token}"}
+
+        # Usuário comum autenticado tentando escalar próprio role ou active via PUT -> 403 Forbidden
+        st_esc, _ = _http_json(
+            self.base_url,
+            "PUT",
+            f"/users/{uid}",
+            {"role": "admin"},
+            headers=attacker_headers,
+        )
+        self.assertEqual(st_esc, 403)
+
+        st_act, _ = _http_json(
+            self.base_url,
+            "PUT",
+            f"/users/{uid}",
+            {"active": False},
+            headers=attacker_headers,
+        )
+        self.assertEqual(st_act, 403)
+
+        st_verify, verified_u = _http_json(self.base_url, "GET", f"/users/{uid}")
+        self.assertEqual(st_verify, 200)
+        self.assertEqual(verified_u["role"], "user")
+
+        # Próprio usuário autenticado pode atualizar seu nome e senha -> 200
+        st_self_upd, upd_u = _http_json(
+            self.base_url,
+            "PUT",
+            f"/users/{uid}",
+            {"name": "Atacante Atualizado", "password": "novasenha123"},
+            headers=attacker_headers,
+        )
+        self.assertEqual(st_self_upd, 200)
+        self.assertEqual(upd_u["name"], "Atacante Atualizado")
+
+        st_new_log, d_new_log = _http_json(
+            self.base_url,
+            "POST",
+            "/login",
+            {"email": "atacante.task@empresa.com", "password": "novasenha123"},
+        )
+        self.assertEqual(st_new_log, 200)
+        updated_headers = {"Authorization": f"Bearer {d_new_log['token']}"}
 
         st_bad_log, _ = _http_json(
             self.base_url,
@@ -302,8 +337,21 @@ class TestTaskManagerAPIRealE2E(unittest.TestCase):
         )
         self.assertEqual(st_bad_log, 401)
 
-        st_del, _ = _http_json(self.base_url, "DELETE", f"/users/{uid}")
+        # Próprio usuário autenticado pode remover sua própria conta -> 200
+        st_del, _ = _http_json(
+            self.base_url, "DELETE", f"/users/{uid}", headers=updated_headers
+        )
         self.assertEqual(st_del, 200)
+
+        # Token de usuário já excluído deve falhar na revalidação do banco -> 401
+        st_ghost, _ = _http_json(
+            self.base_url,
+            "PUT",
+            f"/users/{uid}",
+            {"name": "Zumbi"},
+            headers=updated_headers,
+        )
+        self.assertEqual(st_ghost, 401)
 
     def test_04_reports_and_categories_crud(self):
         """Valida relatórios agregados e ciclo completo de categorias no banco real."""
@@ -385,6 +433,118 @@ class TestTaskManagerAPIRealE2E(unittest.TestCase):
             out2["secret"],
             "SECRET_KEY ausente deve gerar chave efêmera única por processo",
         )
+
+    def test_06_red_team_account_takeover_and_idor_on_users(self):
+        """Red-Team: bloqueia account takeover anônimo ou de terceiros contra o admin seed (joao@email.com)."""
+        # 1. Anônimo tentando trocar email/senha ou deletar o admin (id=1) -> 401
+        st_anon_put, _ = _http_json(
+            self.base_url,
+            "PUT",
+            "/users/1",
+            {"email": "pwned@evil.com", "password": "hacked123"},
+        )
+        self.assertEqual(st_anon_put, 401)
+
+        st_anon_del, _ = _http_json(self.base_url, "DELETE", "/users/1")
+        self.assertEqual(st_anon_del, 401)
+
+        # 2. Tokens forjados/inválidos em PUT /users/1 -> 401
+        st_fake_tok, _ = _http_json(
+            self.base_url,
+            "PUT",
+            "/users/1",
+            {"password": "hacked123"},
+            headers={"Authorization": "Bearer fake-jwt-token-1"},
+        )
+        self.assertEqual(st_fake_tok, 401)
+
+        st_bad_tok, _ = _http_json(
+            self.base_url,
+            "PUT",
+            "/users/1",
+            {"password": "hacked123"},
+            headers={"Authorization": "Bearer token.invalido.forjado"},
+        )
+        self.assertEqual(st_bad_tok, 401)
+
+        # 3. Usuário comum autenticado (maria@email.com, seed role='user') tentando IDOR contra admin -> 403
+        st_maria, d_maria = _http_json(
+            self.base_url,
+            "POST",
+            "/login",
+            {"email": "maria@email.com", "password": "abcd"},
+        )
+        self.assertEqual(st_maria, 200)
+        maria_headers = {"Authorization": f"Bearer {d_maria['token']}"}
+
+        st_idor_put, _ = _http_json(
+            self.base_url,
+            "PUT",
+            "/users/1",
+            {"email": "pwned@evil.com", "password": "hacked123"},
+            headers=maria_headers,
+        )
+        self.assertEqual(st_idor_put, 403)
+
+        st_idor_del, _ = _http_json(
+            self.base_url, "DELETE", "/users/1", headers=maria_headers
+        )
+        self.assertEqual(st_idor_del, 403)
+
+        # 4. Confirma que a conta admin joao@email.com permanece 100% íntegra
+        st_hacked_login, _ = _http_json(
+            self.base_url,
+            "POST",
+            "/login",
+            {"email": "joao@email.com", "password": "hacked123"},
+        )
+        self.assertEqual(st_hacked_login, 401)
+
+        st_pwned_login, _ = _http_json(
+            self.base_url,
+            "POST",
+            "/login",
+            {"email": "pwned@evil.com", "password": "hacked123"},
+        )
+        self.assertEqual(st_pwned_login, 401)
+
+        st_admin_login, d_admin = _http_json(
+            self.base_url,
+            "POST",
+            "/login",
+            {"email": "joao@email.com", "password": "1234"},
+        )
+        self.assertEqual(st_admin_login, 200)
+        admin_headers = {"Authorization": f"Bearer {d_admin['token']}"}
+
+        # 5. Admin autenticado consegue gerenciar outro usuário (PUT e DELETE -> 200)
+        st_tmp, tmp_u = _http_json(
+            self.base_url,
+            "POST",
+            "/users",
+            {
+                "name": "Usuario Temporario",
+                "email": "temp.admin.check@empresa.com",
+                "password": "temp1234",
+            },
+        )
+        self.assertEqual(st_tmp, 201)
+        tmp_id = tmp_u["id"]
+
+        st_adm_upd, adm_upd_u = _http_json(
+            self.base_url,
+            "PUT",
+            f"/users/{tmp_id}",
+            {"name": "Editado pelo Admin"},
+            headers=admin_headers,
+        )
+        self.assertEqual(st_adm_upd, 200)
+        self.assertEqual(adm_upd_u["name"], "Editado pelo Admin")
+
+        st_adm_del, _ = _http_json(
+            self.base_url, "DELETE", f"/users/{tmp_id}", headers=admin_headers
+        )
+        self.assertEqual(st_adm_del, 200)
 
 
 if __name__ == "__main__":

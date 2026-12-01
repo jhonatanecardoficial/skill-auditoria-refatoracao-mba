@@ -16,11 +16,11 @@ Repositório público com a entrega completa do desafio técnico de criação de
   - `reports/audit-project-1.md` (14 achados `[F1]`–`[F14]`: 6 CRITICAL, 2 HIGH, 3 MEDIUM, 3 LOW)
   - `reports/audit-project-2.md` (12 achados `[F1]`–`[F12]`: 5 CRITICAL, 2 HIGH, 3 MEDIUM, 2 LOW)
   - `reports/audit-project-3.md` (12 achados `[F1]`–`[F12]`: 4 CRITICAL, 1 HIGH, 5 MEDIUM, 2 LOW)
-- **Finding Closure Gate:** Todos os 38 achados levantados na Fase 2 foram integralmente sanados na Fase 3, com blindagem adicional contra escalação de privilégio e falhas *fail-open*:
+- **Finding Closure Gate:** Todos os 38 achados levantados na Fase 2 foram integralmente sanados na Fase 3, com **Prova de Irreprodutibilidade do Impact (*Impact-Closure Verification*)**, blindagem contra escalação de privilégio, *account takeover* e falhas *fail-open*:
   - Endpoints vulneráveis de execução SQL arbitrária (`/admin/query`) foram **completamente removidos** da tabela de rotas (retornando HTTP 404).
   - Endpoints administrativos sensíveis e destrutivos (`/admin/reset-db` no Projeto 1 e `GET /api/admin/financial-report` no Projeto 2) são protegidos por `@require_admin` / `requireAdmin` com Bearer token assinado (`itsdangerous` / HMAC-SHA256 com chave via `SECRET_KEY` ou CSPRNG efêmero), revalidação de papel administrativo diretamente no banco SQLite e trava **Fail-Closed** no reset de banco (`ENVIRONMENT` ausente assume `"production"` e retorna `403`).
-  - Endpoints públicos de cadastro (`POST /usuarios`, `POST /api/checkout`, `POST /users`) ignoram campos privilegiados (`tipo`/`role`), atribuindo sempre o papel de menor privilégio (`cliente`/`student`/`user`), enquanto `POST /login` em todos os projetos emite tokens assinados criptograficamente (sem tokens falsos literais).
-- **Suíte de Testes E2E 100% Reais (Zero Mocks):** `tests/run_all_tests.py` (22 cenários/suítes = 5 + 12 + 5 black-box subindo servidores reais `python app.py`, `node src/app.js` e `python seed.py` sem `test_client()` nem mocks, 100% aprovados)
+  - Endpoints públicos de cadastro (`POST /usuarios`, `POST /api/checkout`, `POST /users`) ignoram campos privilegiados (`tipo`/`role`), atribuindo sempre o papel de menor privilégio (`cliente`/`student`/`user`), `PUT /users/<id>` e `DELETE /users/<id>` no `task-manager-api` exigem autenticação Bearer assinada restrita ao próprio usuário ou administrador (`@require_self_or_admin`, prevenindo *account takeover* de contas administrativas), e `POST /login` em todos os projetos emite tokens assinados criptograficamente (sem tokens falsos literais).
+- **Suíte de Testes E2E 100% Reais (Zero Mocks):** `tests/run_all_tests.py` (23 cenários/suítes = 5 + 12 + 6 black-box subindo servidores reais `python app.py`, `node src/app.js` e `python seed.py` sem `test_client()` nem mocks, 100% aprovados)
 - **Documentação de Testes:** `TESTES.md`
 
 ---
@@ -112,7 +112,7 @@ skill-auditoria-refatoracao-mba/
 │   │   ├── user_controller.py             # Login com token assinado e anti-Mass Assignment
 │   │   └── report_controller.py           # Agregações SQL, cor hexadecimal e zero N+1
 │   ├── middlewares/
-│   │   ├── auth_middleware.py             # Emissão/verificação de token via itsdangerous
+│   │   ├── auth_middleware.py             # Emissão/verificação itsdangerous e @require_self_or_admin
 │   │   └── error_handler.py               # Manipulador centralizado sem vazamento de exceção
 │   ├── models/                            # Hashing PBKDF2/scrypt (zero MD5), SQLAlchemy 2.0
 │   ├── routes/                            # Blueprints limpos delegando aos Controllers
@@ -135,7 +135,7 @@ skill-auditoria-refatoracao-mba/
     ├── run_all_tests.py                   # Orquestrador unificado dos 3 projetos
     ├── test_code_smells_project.py        # 5 suítes (2 processos reais + Red-Team /admin e Mass Assignment)
     ├── test_ecommerce_api.js              # 12 cenários E2E reais (RBAC /admin, HMAC, PCI-DSS e SQLite)
-    └── test_task_manager_api.py           # 5 suítes (seed.py + app.py reais + tokens assinados + DB audit)
+    └── test_task_manager_api.py           # 6 suítes (seed.py + app.py reais + tokens assinados + anti-Account Takeover + DB audit)
 ```
 
 ---
@@ -193,7 +193,7 @@ Antes da construção e execução da skill, foi conduzida uma análise manual a
 | **CRITICAL** | Criptografia de Senhas Insegura com MD5 | `models/user.py:27-32` | Armazenamento de senhas via MD5 puro sem salt (`hashlib.md5(pwd.encode()).hexdigest()`), quebrado por rainbow tables. |
 | **CRITICAL** | Exposição de Senhas nas Respostas da API | `models/user.py:16-25`, `routes/user_routes.py:33` | O método `to_dict()` inclui explicitamente `'password': self.password`, retornando o hash nas respostas JSON. |
 | **CRITICAL** | Hardcoded Secret Key, SMTP em Texto Puro e Token Sem Assinatura | `app.py:13`, `services/notification_service.py:7-10`, `routes/user_routes.py:210` | `SECRET_KEY = 'super-secret-key-123'`, senha SMTP `'senha123'` em texto puro e emissão de token fake previsível (`fake-jwt-token-<id>`). |
-| **CRITICAL** | Mass Assignment e Escalação de Privilégio em Rotas de Usuário | `routes/user_routes.py:52, 71-78, 119-123` | `POST /users` e `PUT /users/:id` aceitam `role: "admin"` do payload público sem autenticação. |
+| **CRITICAL** | Mass Assignment, Escalação de Privilégio e Account Takeover em Rotas de Usuário | `routes/user_routes.py:52, 71-78, 108-146` | `POST /users` aceita `role: "admin"` do payload público, e `PUT /users/:id` e `DELETE /users/:id` operam sem autenticação, permitindo alteração de `role` e troca de e-mail/senha de contas administrativas existentes. |
 | **HIGH** | Fat Routes e Violação de Separação de Responsabilidades | `routes/task_routes.py:86-223`, `routes/report_routes.py:13-155` | Rotas acopladas a transações do ORM (`db.session`), validações manuais e cálculos complexos sem Controllers. |
 | **MEDIUM** | N+1 Query Problem em Listagens e Relatórios | `routes/task_routes.py:41-58`, `routes/report_routes.py:53-68, 159-163` | Em `GET /tasks`, executa queries separadas por tarefa para usuário e categoria. Em `/reports/summary` e `/categories`, faz queries por usuário e categoria. |
 | **MEDIUM** | Uso de APIs Obsoletas / Depreciadas | `models/user.py:14`, `routes/task_routes.py:42, 67`, `notification_service.py:35` | Uso de `datetime.utcnow()` (depreciada no Python 3.12+) e `Model.query.get(id)` (depreciada no SQLAlchemy 2.0). |
@@ -236,7 +236,7 @@ flowchart TD
 4. `references/architecture-guidelines.md`: Regras canônicas do padrão MVC alvo (Controllers nunca executam SQL; Models isolam persistência; Middlewares padronizam erros sem vazar stack trace).
 5. `references/refactoring-playbook.md`: **12 padrões concretos de transformação** com código *Antes* e *Depois*, incluindo **Padrão 11** (Remoção de Backdoors SQL e Proteção de Endpoints Administrativos) e **Padrão 12** (Extração de *Fat Routes* em projetos parcialmente organizados).
 
-Adicionalmente, a Fase 3 impõe o **Finding Closure Gate**: verificação 1-para-1 comprovando que todos os achados levantados na Fase 2 (`[F1]`..`[Fn]`) foram efetivamente remediados, proibindo apenas relocar um endpoint vulnerável para outro módulo sem corrigi-lo.
+Adicionalmente, a Fase 3 impõe o **Finding Closure Gate** combinado à **Prova de Irreprodutibilidade do Impact (*Impact-Closure Verification*)**: verificação 1-para-1 comprovando que todos os achados levantados na Fase 2 (`[F1]`..`[Fn]`) foram efetivamente remediados — proibindo apenas relocar endpoints vulneráveis para outro módulo ou bloquear um único campo mantendo o impacto reproduzível por caminhos laterais (como *account takeover* via `PUT`/`DELETE /users/:id` sem `@require_self_or_admin`).
 
 ### 2. Quais Anti-Patterns Foram Incluídos no Catálogo e Por Quê
 
@@ -487,7 +487,7 @@ task-manager-api/
 - [x] Configuração extraída para módulo de config (`fail-closed`, SMTP e `SECRET_KEY` via CSPRNG)
 - [x] Models criados para abstrair dados (remoção integral de `hashlib.md5`)
 - [x] Views/Routes separadas delegando exclusivamente para Controllers
-- [x] Tokens de login assinados criptograficamente via `middlewares/auth_middleware.py` e bloqueio de Mass Assignment em `POST`/`PUT /users`
+- [x] Tokens de login assinados criptograficamente via `middlewares/auth_middleware.py`, proteção `@require_self_or_admin` em `PUT`/`DELETE /users/<id>` (contra *account takeover* e IDOR) e bloqueio de Mass Assignment em `POST`/`PUT /users`
 - [x] Limpeza completa de `helpers.py` (remoção de 5 imports mortos e bare excepts) e reuso nos Controllers
 - [x] Error handling centralizado
 - [x] Entry point claro
@@ -503,7 +503,7 @@ DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
 =======================================================
 .....
 ----------------------------------------------------------------------
-Ran 5 tests in 5.429s
+Ran 5 tests in 7.128s
 
 OK
 
@@ -546,9 +546,9 @@ DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
 EXECUTANDO: D:\Ecard\MBA\skill-auditoria-refatoracao-mba\venv\Scripts\python.exe -m unittest tests/test_task_manager_api.py
 DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
 =======================================================
-.....
+......
 ----------------------------------------------------------------------
-Ran 5 tests in 5.123s
+Ran 6 tests in 9.441s
 
 OK
 
@@ -650,4 +650,4 @@ python tests/run_all_tests.py
 | **Fase 3: Finding Closure Gate (Resolução 1:1)** | Obrigatório | **100% dos 38 achados corrigidos na Fase 3** |
 | **Fase 3: Remoção de Backdoors SQL** | Obrigatório | **`/admin/query` eliminado (retorna 404)** |
 | **Fase 3: Proteção de Endpoints Administrativos (`/admin*`)** | Obrigatório | **`/admin/reset-db` (`@require_admin` + Fail-Closed) e `/api/admin/financial-report` (`requireAdmin` HMAC-SHA256 + revalidação DB)** |
-| **Fase 3: Aplicação funciona após refatoração** | 3 / 3 Projetos | **3 / 3 Aprovados** (22 suítes/cenários = 5 + 12 + 5 E2E reais sem mocks) |
+| **Fase 3: Aplicação funciona após refatoração** | 3 / 3 Projetos | **3 / 3 Aprovados** (23 suítes/cenários = 5 + 12 + 6 E2E reais sem mocks) |

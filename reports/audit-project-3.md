@@ -28,11 +28,11 @@ Description: A `SECRET_KEY` está gravada em texto claro no `app.py` (`'super-se
 Impact: Exposição de segredos de infraestrutura no repositório, forja trivial de tokens de usuário e impossibilidade de rotação de credenciais por ambiente.
 Recommendation: Externalizar configurações para `config/settings.py` com comportamento fail-closed (`secrets.token_hex(32)` e SMTP via env), e emitir tokens assinados criptograficamente via `middlewares/auth_middleware.py`.
 
-### [F4] [CRITICAL] Mass Assignment e Escalação de Privilégio em Rotas Públicas de Usuário
-File: routes/user_routes.py:52, 71-78, 119-123
-Description: O cadastro público `POST /users` aceita o campo `role` diretamente do payload JSON (permitindo auto-cadastro como `'admin'` ou `'manager'`) e `PUT /users/:id` permite alterar `role` para `'admin'` sem autenticação.
-Impact: Qualquer usuário anônimo consegue se auto-promover a administrador da aplicação.
-Recommendation: Fixar `role = "user"` em `POST /users` ignorando privilégios vindos do payload e bloquear alteração de `role` em `PUT /users/:id` com HTTP 403.
+### [F4] [CRITICAL] Mass Assignment, Escalação de Privilégio e Account Takeover em Rotas de Usuário
+File: routes/user_routes.py:52, 71-78, 108-146
+Description: O cadastro público `POST /users` aceita o campo `role` diretamente do payload JSON (permitindo auto-cadastro como `'admin'` ou `'manager'`), enquanto `PUT /users/:id` e `DELETE /users/:id` operam completamente sem autenticação, permitindo não só alterar `role` para `'admin'` como também sobrescrever e-mail e senha de contas administrativas existentes (como `joao@email.com`).
+Impact: Qualquer usuário anônimo consegue se auto-promover a administrador ou sequestrar contas administrativas existentes (*Account Takeover*).
+Recommendation: Fixar `role = "user"` em `POST /users` ignorando privilégios do payload, exigir autenticação Bearer do próprio usuário ou de um administrador (`@require_self_or_admin`) em `PUT /users/:id` e `DELETE /users/:id`, e bloquear alteração de `role` por não-admins com HTTP 403.
 
 ### [F5] [HIGH] Fat Routes e Violação de Separação de Responsabilidades (MVC)
 File: routes/task_routes.py:86-223, routes/report_routes.py:13-155, routes/user_routes.py:42-155

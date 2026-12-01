@@ -49,15 +49,16 @@ Este catálogo orienta a **Fase 2 (Auditoria Arquitetural)** da skill `refactor-
 - **Impacto:** Comprometimento em massa de credenciais, violação de normas PCI-DSS/LGPD e vulnerabilidade a rainbow tables.
 - **Recomendação:** Utilizar algoritmos modernos com salt (PBKDF2/scrypt via Werkzeug ou `crypto.pbkdf2Sync`), omitir senhas de qualquer resposta JSON e mascarar números de cartão nos logs (`************4444`).
 
-### 5. Unprotected Administrative Endpoints (`/admin*`), Arbitrary SQL Execution, Mass Assignment & Fail-Open Defaults (CRITICAL)
-- **Descrição:** Qualquer endpoint administrativo exposto sem autenticação/autorização estrita (como `/admin/query`, `/admin/reset-db` ou `/api/admin/financial-report`), execução SQL arbitrária, brechas de **Mass Assignment / Escalação de Privilégios** onde cadastros públicos aceitam `tipo`/`role` do payload, e **defaults fail-open** que assumem `"development"` quando `ENVIRONMENT`/`NODE_ENV` não está definido.
+### 5. Unprotected Administrative Endpoints (`/admin*`), Arbitrary SQL Execution, Mass Assignment, Account Takeover & Fail-Open Defaults (CRITICAL)
+- **Descrição:** Qualquer endpoint administrativo exposto sem autenticação/autorização estrita (como `/admin/query`, `/admin/reset-db` ou `/api/admin/financial-report`), execução SQL arbitrária, brechas de **Mass Assignment / Escalação de Privilégios** onde cadastros públicos aceitam `tipo`/`role` do payload, **rotas mutáveis de usuário sem autenticação (`PUT`/`DELETE /users/:id`)** permitindo *Account Takeover* de contas administrativas via alteração de e-mail/senha, e **defaults fail-open** que assumem `"development"` quando `ENVIRONMENT`/`NODE_ENV` não está definido.
 - **Sinais de Detecção:**
   - **Heurística Universal de Rotas:** qualquer rota cujo path contenha `/admin` (ou `/internal`, `/debug`) sem middleware explícito de autenticação e autorização (`@require_admin` / `requireAdmin`), **independentemente da stack** ou de possuir outros achados (como N+1) no mesmo endpoint.
   - `@app.route('/admin/query')` executando `cursor.execute(request.json['sql'])`.
   - Cadastro público lendo papel do payload: `tipo = dados.get("tipo", "cliente")` ou `role = data.get("role", "user")`.
+  - Rotas de atualização/remoção de usuários (`PUT /users/:id`, `DELETE /users/:id`) sem decorator/middleware de autenticação e checagem de propriedade (`@require_self_or_admin`), permitindo que anônimos ou usuários comuns troquem senha/e-mail de contas admin existentes.
   - Default inseguro de ambiente: `os.getenv("ENVIRONMENT", "development")` ou `process.env.NODE_ENV || "development"`.
-- **Impacto:** Permite acesso público a relatórios financeiros confidenciais de clientes, auto-cadastro anônimo como administrador e destruição total do banco de dados mesmo sem `ENVIRONMENT` configurado.
-- **Recomendação:** Remover backdoors de execução SQL arbitrária (404), proteger **todas** as rotas `/admin*` com `@require_admin` / `requireAdmin` + revalidação do papel no banco, proibir `tipo`/`role` em cadastros públicos e adotar default *fail-closed* `"production"` para `ENVIRONMENT`/`NODE_ENV`.
+- **Impacto:** Permite acesso público a relatórios financeiros confidenciais de clientes, auto-cadastro anônimo como administrador, sequestro de conta administrativa (*Account Takeover*) e destruição total do banco de dados mesmo sem `ENVIRONMENT` configurado.
+- **Recomendação:** Remover backdoors de execução SQL arbitrária (404), proteger **todas** as rotas `/admin*` com `@require_admin` / `requireAdmin` + revalidação do papel no banco, exigir `@require_self_or_admin` em `PUT`/`DELETE /users/:id` (além de bloquear alteração de `role` por não-admins), proibir `tipo`/`role` em cadastros públicos e adotar default *fail-closed* `"production"` para `ENVIRONMENT`/`NODE_ENV`.
 
 ### 6. Business Logic in Controllers / Fat Routes (HIGH)
 - **Descrição:** Controllers ou manipuladores de rota executando cálculos de regras de negócio, manipulação direta de ORM (`db.session`), verificação de estoque ou envio de notificações (email, SMS) sem separação em Services/Controllers.

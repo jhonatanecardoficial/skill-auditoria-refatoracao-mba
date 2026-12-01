@@ -1,8 +1,9 @@
 """Rotas e Blueprint para o gerenciamento de Usuários e Autenticação."""
 
 from typing import Tuple
-from flask import Blueprint, jsonify, request, Response
+from flask import Blueprint, g, jsonify, request, Response
 from controllers.user_controller import UserController
+from middlewares.auth_middleware import require_self_or_admin
 
 user_bp = Blueprint("users", __name__)
 
@@ -30,17 +31,19 @@ def create_user() -> Tuple[Response, int]:
 
 
 @user_bp.route("/users/<int:user_id>", methods=["PUT"])
+@require_self_or_admin
 def update_user(user_id: int) -> Tuple[Response, int]:
-    """Atualiza dados do usuário."""
+    """Atualiza dados do usuário (restrito ao próprio usuário autenticado ou administrador)."""
     payload = request.get_json(silent=True) or {}
-    data, status = UserController.update_user(user_id, payload)
+    data, status = UserController.update_user(user_id, payload, actor=g.current_user)
     return jsonify(data), status
 
 
 @user_bp.route("/users/<int:user_id>", methods=["DELETE"])
+@require_self_or_admin
 def delete_user(user_id: int) -> Tuple[Response, int]:
-    """Remove um usuário e exclui suas tarefas associadas."""
-    data, status = UserController.delete_user(user_id)
+    """Remove um usuário e exclui suas tarefas associadas (restrito ao próprio usuário ou administrador)."""
+    data, status = UserController.delete_user(user_id, actor=g.current_user)
     return jsonify(data), status
 
 

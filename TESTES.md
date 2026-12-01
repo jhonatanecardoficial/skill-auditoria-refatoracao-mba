@@ -15,7 +15,7 @@ Nenhum teste desta suíte utiliza `app.test_client()`, `test_config`, bancos `:m
 | :--- | :--- | :--- | :---: | :---: |
 | **Project 1 (`code-smells-project`)** | Python 3 + Flask | `tests/test_code_smells_project.py` | 5 suítes (2 processos reais + Red-Team) | **100% Aprovado** |
 | **Project 2 (`ecommerce-api-legacy`)** | Node.js + Express | `tests/test_ecommerce_api.js` | 12 cenários E2E reais + RBAC/HMAC + PCI-DSS/DB | **100% Aprovado** |
-| **Project 3 (`task-manager-api`)** | Python 3 + Flask + SQLAlchemy | `tests/test_task_manager_api.py` | 5 suítes (`seed.py` + `app.py` + tokens assinados) | **100% Aprovado** |
+| **Project 3 (`task-manager-api`)** | Python 3 + Flask + SQLAlchemy | `tests/test_task_manager_api.py` | 6 suítes (`seed.py` + `app.py` + anti-Account Takeover) | **100% Aprovado** |
 
 ---
 
@@ -53,7 +53,7 @@ Nenhum teste desta suíte utiliza `app.test_client()`, `test_config`, bancos `:m
 ### 2.3. Projeto 3: `task-manager-api` (`seed.py` + `app.py` Reais)
 - **Execução Real de Seed e Boot:** Popula arquivo SQLite em disco via `python seed.py` (`3 usuários`, `4 categorias`, `10 tasks`) e inicia `python app.py` sem variáveis de ambiente maquiadas.
 - **Cobertura Completa de Rotas:** Valida `/`, `/health`, `/tasks` (com `joinedload`), `/tasks/search` (incluindo `400` para `priority=invalido` e `user_id=invalido` e rejeição `400` de booleano em `priority`), `/tasks/stats`, `/users`, `/users/:id/tasks`, `/login`, `/reports/summary`, `/reports/user/:id` e CRUD `/categories` (validação `#RRGGBB`).
-- **Tokens Criptográficos, Anti-Mass Assignment e Remoção Total de MD5:** Confirma que `POST /login` emite token assinado via `middlewares/auth_middleware.py` (`itsdangerous` + `SECRET_KEY`, zero `fake-jwt-token-`), `POST /users` com `"role": "admin"` grava `"role": "user"`, `PUT /users/:id` tentando elevar `"role"` retorna **`403 Forbidden`**, nenhuma resposta expõe `"password"`, e 100% das senhas no `.db` utilizam `scrypt:`/`pbkdf2:` (zero MD5).
+- **Tokens Criptográficos, Anti-Mass Assignment, `@require_self_or_admin` e Remoção Total de MD5:** Confirma que `POST /login` emite token assinado via `middlewares/auth_middleware.py` (`itsdangerous` + `SECRET_KEY`, zero `fake-jwt-token-`), `POST /users` com `"role": "admin"` grava `"role": "user"`, `PUT /users/:id` e `DELETE /users/:id` exigem autenticação Bearer do próprio usuário ou de um administrador (`401` para anônimos/tokens forjados/usuário já removido, `403` para terceiros não-admin tentando IDOR/*account takeover* contra `joao@email.com` `id=1` ou tentando alterar `role`/`active`), nenhuma resposta expõe `"password"`, e 100% das senhas no `.db` utilizam `scrypt:`/`pbkdf2:` (zero MD5).
 - **Configuração Fail-Closed e Chave Efêmera:** Confirma `Config.ENVIRONMENT == "production"`, `Config.SMTP_PASSWORD == ""` e geração de `SECRET_KEY` distinta por processo (64 caracteres hex via `secrets.token_hex(32)`).
 
 ---
@@ -67,7 +67,7 @@ DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
 =======================================================
 .....
 ----------------------------------------------------------------------
-Ran 5 tests in 5.429s
+Ran 5 tests in 7.128s
 
 OK
 
@@ -110,9 +110,9 @@ DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
 EXECUTANDO: D:\Ecard\MBA\skill-auditoria-refatoracao-mba\venv\Scripts\python.exe -m unittest tests/test_task_manager_api.py
 DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
 =======================================================
-.....
+......
 ----------------------------------------------------------------------
-Ran 5 tests in 5.123s
+Ran 6 tests in 9.441s
 
 OK
 
@@ -129,5 +129,5 @@ OK
 
 A execução integral da suíte E2E real sem mocks comprova que:
 1. **Zero Quebras de Contrato:** Todos os endpoints preservam contratos funcionais ao subirem em processos reais (`python app.py`, `node src/app.js`, `python seed.py` + `python app.py`).
-2. **Zero Anti-Patterns Ativos:** Todos os 14 achados do Projeto 1 (`[F1]`–`[F14]`), 12 achados do Projeto 2 (`[F1]`–`[F12]`) e 12 achados do Projeto 3 (`[F1]`–`[F12]`) — totalizando 38 achados alinhados à escala oficial — foram integralmente corrigidos.
-3. **Defesa Real Comprovada em Todas as Rotas `/admin*`:** Tanto `POST /admin/reset-db` (Projeto 1) quanto `GET /api/admin/financial-report` (Projeto 2) exigem autenticação Bearer assinada, papel administrativo revalidado no banco e defesa contra Mass Assignment, enquanto o `task-manager-api` (Projeto 3) emite tokens assinados com `itsdangerous` e opera 100% em MVC sem MD5.
+2. **Zero Anti-Patterns Ativos e Impact-Closure Comprovado:** Todos os 14 achados do Projeto 1 (`[F1]`–`[F14]`), 12 achados do Projeto 2 (`[F1]`–`[F12]`) e 12 achados do Projeto 3 (`[F1]`–`[F12]`) — totalizando 38 achados alinhados à escala oficial — foram integralmente corrigidos e verificados contra caminhos laterais de reprodução do impacto.
+3. **Defesa Real Comprovada em Todas as Rotas Críticas:** Tanto `POST /admin/reset-db` (Projeto 1) quanto `GET /api/admin/financial-report` (Projeto 2) exigem autenticação Bearer assinada, papel administrativo revalidado no banco e defesa contra Mass Assignment, enquanto o `task-manager-api` (Projeto 3) emite tokens assinados com `itsdangerous`, protege `PUT`/`DELETE /users/<id>` via `@require_self_or_admin` contra *account takeover* e opera 100% em MVC sem MD5.

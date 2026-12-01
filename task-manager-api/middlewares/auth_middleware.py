@@ -1,9 +1,13 @@
-"""Middleware de geração e verificação de tokens autenticados para o Task Manager API."""
+"""Middleware de geração e verificação de tokens autenticados e autorização no Task Manager API."""
 
+from functools import wraps
 import logging
-from typing import Any, Dict, Optional
-from flask import current_app
+from typing import Any, Callable, Dict, Optional
+from flask import current_app, g, jsonify, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+from database import db
+from models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -33,3 +37,46 @@ def verify_auth_token(token: str, max_age: int = 86400) -> Optional[Dict[str, An
     except (SignatureExpired, BadSignature) as exc:
         logger.debug("Token inválido ou expirado: %s", exc)
         return None
+
+
+def require_self_or_admin(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Protege rotas de conta exigindo token Bearer válido do próprio usuário ou de um administrador."""
+
+    @wraps(func)
+    def decorated(*args: Any, **kwargs: Any) -> Any:
+        auth_header = request.headers.get("Authorization", "")
+        if not auth_header.startswith("Bearer "):
+            return jsonify({"error": "Token de autenticação não fornecido"}), 401
+
+        token = auth_header.split(" ", 1)[1].strip()
+        user_data = verify_auth_token(token)
+        if not user_data:
+            return jsonify({"error": "Token inválido ou expirado"}), 401
+
+        user_id_from_token = user_data.get("id")
+        db_user = (
+            db.session.get(User, user_id_from_token)
+            if user_id_from_token is not None
+            else None
+        )
+        if not db_user:
+            return jsonify({"error": "Token inválido ou usuário inexistente"}), 401
+
+        if not db_user.active:
+            return jsonify({"error": "Usuário inativo"}), 403
+
+        target_user_id = kwargs.get("user_id")
+        if db_user.role != "admin" and db_user.id != target_user_id:
+            return (
+                jsonify(
+                    {
+                        "error": "Acesso negado: requer permissão do próprio usuário ou de um administrador"
+                    }
+                ),
+                403,
+            )
+
+        g.current_user = db_user
+        return func(*args, **kwargs)
+
+    return decorated

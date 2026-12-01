@@ -101,6 +101,8 @@ def process_task_data(data: Dict[str, Any], existing_task: Optional[Any] = None)
             return None, "Status inválido"
 
     if "priority" in data:
+        if isinstance(data["priority"], bool):
+            return None, "Prioridade inválida"
         try:
             priority_val = int(data["priority"])
             if 1 <= priority_val <= 5:

@@ -21,7 +21,7 @@ Nenhum teste desta suíte utiliza `app.test_client()`, `test_config`, bancos `:m
 
 ## 2. Detalhamento dos Cenários Validados
 
-### 2.1. Projeto 1: `code-smells-project` (2 Servidores Reais em Subprocessos)
+### 2.1. Projeto 1: `code-smells-project` (3 Servidores Reais em Subprocessos)
 - **Servidor A (`python app.py` sem `ENVIRONMENT` e sem `SECRET_KEY`):**
   - **Fail-Closed na Raiz e Health Check:** Confirma `GET /health` retornando `"ambiente": "production"`, sem expor `secret_key` ou `db_path`.
   - **CRUD de Produtos e Tipagem Estrita:** Valida `GET /produtos`, `GET /produtos/busca`, `POST`, `PUT` (incluindo rejeição `400` para categoria inválida e booleanos em `preco`/`estoque`), `DELETE`, `404` pós-exclusão e `preco_min=invalido` retornando `400`.

@@ -162,7 +162,7 @@ Antes da construção e execução da skill, foi conduzida uma análise manual a
 | **HIGH** | Estado Global Mutável e Conexão Compartilhada | `database.py:7-14` | Variável global `db` reutilizada sem pool ou context manager, vulnerável a race conditions. |
 | **MEDIUM** | N+1 Query Problem em Pedidos e Itens | `models.py:177-200, 219-232` | Ao listar pedidos, dispara uma query adicional por item e por produto ($1 + P \times (1 + I)$ queries). |
 | **MEDIUM** | Ausência de Tratamento Centralizado de Erros | `controllers.py:10-12, 60-63, 143-145` | Múltiplos blocos `try/except` repetitivos retornando `str(e)`, vazando detalhes internos no erro 500. |
-| **MEDIUM** | Conversões Ingênuas de Query Parameters sem Validação | `controllers.py:114-115` | `float(request.args.get('preco_min'))` sem tratamento de exceção causa crash 500 em inputs malformados. |
+| **MEDIUM** | Conversões Ingênuas de Query Parameters sem Validação | `controllers.py:118-121` | `float(preco_min)` e `float(preco_max)` sem tratamento de exceção causam crash 500 em inputs malformados. |
 | **LOW** | Magic Numbers e Strings Sem Constantes | `controllers.py:47, 49, 52`, `models.py:122, 257-262` | Limites `len(nome) < 2`, `len(nome) > 200` e faixas de desconto (`10000`, `5000`, `1000`) fixados como literais soltos no código. |
 | **LOW** | Logging Não Estruturado com Concatenação | `controllers.py:8, 57, 106, 208-210` | Uso de `print("Texto " + str(valor))` em vez de biblioteca padronizada de logs (`logging`). |
 | **LOW** | Roteamento Procedural Manual | `app.py:11-30` | Registro sequencial de rotas com `add_url_rule` sem agrupamento por recurso ou Blueprints. |
@@ -271,8 +271,8 @@ O catálogo (`references/anti-patterns-catalog.md`) reúne **12 anti-patterns** 
 
 - **Desafio 1 — Endpoints administrativos vulneráveis apenas "movidos" na primeira versão:** Inicialmente, `/admin/query` e `/admin/reset-db` haviam sido extraídos para `admin_routes.py` sem eliminar o risco nem exigir autenticação.
   - *Solução:* Criação do **Padrão 11** no playbook e do **Finding Closure Gate** no `SKILL.md`, remoção total de `/admin/query` (retornando `404`) e proteção de `/admin/reset-db` via `@require_admin` (`itsdangerous` Bearer token + papel `admin` + whitelist estrita de ambiente `development`/`testing`).
-- **Desafio 2 — Retrocompatibilidade de autenticação com seeds legados:** Migrar senhas de texto claro ou MD5 para PBKDF2/scrypt quebrava o login de usuários criados antes da refatoração.
-  - *Solução:* Implementação de verificação com fallback legado e promoção automática para hash PBKDF2 seguro no primeiro login válido (`UsuarioModel.autenticar` e `User.check_password`).
+- **Desafio 2 — Retrocompatibilidade e eliminação de senhas legadas em texto claro:** Bancos SQLite legados ou scripts de seed poderiam conter credenciais em texto puro antes da refatoração para PBKDF2/scrypt.
+  - *Solução:* Implementação de migração proativa no boot via `init_db()` (`code-smells-project/src/database/connection.py`), convertendo automaticamente senhas legadas em texto puro para hash forte antes de qualquer `/login` (zero texto claro em repouso), enquanto `UsuarioModel.autenticar`, `User.check_password` e `seed.py` operam exclusivamente com hashes PBKDF2/scrypt via `check_password_hash` / `generate_password_hash`.
 - **Desafio 3 — Inicialização assíncrona no SQLite `:memory:` em Node.js:** Ao modularizar `AppManager.js`, as queries do seed poderiam ocorrer em paralelo antes da criação das tabelas.
   - *Solução:* Uso de `db.serialize()` no `initDb()` com ativação de `PRAGMA foreign_keys = ON;`, seed já hasheada com `hashPassword('123')` e encapsulamento de `dbGet`/`dbAll`/`dbRun` em Promises.
 - **Desafio 4 — Isolamento de conexões de banco em testes no Flask:** O singleton global de conexão impedia injetar bancos de teste limpos entre suítes.

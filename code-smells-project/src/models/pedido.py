@@ -43,6 +43,7 @@ class PedidoModel:
 
             total = 0.0
             itens_processados = []
+            qtd_acumulada_por_produto: Dict[int, int] = {}
 
             for item in itens:
                 if not isinstance(item, dict):
@@ -63,8 +64,11 @@ class PedidoModel:
 
                 if produto is None:
                     return {"erro": f"Produto {prod_id} não encontrado"}
-                if produto["estoque"] < qtd:
+
+                qtd_acumulada = qtd_acumulada_por_produto.get(prod_id, 0) + qtd
+                if produto["estoque"] < qtd_acumulada:
                     return {"erro": f"Estoque insuficiente para {produto['nome']}"}
+                qtd_acumulada_por_produto[prod_id] = qtd_acumulada
 
                 preco_unitario = float(produto["preco"])
                 total += preco_unitario * qtd

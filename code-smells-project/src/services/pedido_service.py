@@ -8,7 +8,6 @@ from src.services.notification_service import NotificationService
 logger = logging.getLogger(__name__)
 
 # Constantes de regras de negócio
-DESCONTO_CLIENTE_VIP = 0.05
 LIMITE_ITENS_PEDIDO = 50
 
 

@@ -375,6 +375,23 @@ def require_admin(f):
 @require_admin
 def reset_database_route():
     return admin_controller.reset_database()
+
+# Para rotas gerenciais de negócio válidas em produção (ex.: GET /relatorios/vendas, PUT /pedidos/<id>/status),
+# usar @require_admin_auth (Bearer assinado + revalidação de tipo == "admin" no DB, sem bloquear 'production'):
+def require_admin_auth(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        auth_header = request.headers.get("Authorization", "")
+        if not auth_header.startswith("Bearer "):
+            return jsonify({"erro": "Token de autenticação não fornecido", "sucesso": False}), 401
+        user_data = verify_auth_token(auth_header.split(" ", 1)[1].strip())
+        if not user_data:
+            return jsonify({"erro": "Token inválido ou expirado", "sucesso": False}), 401
+        db_user = UsuarioModel.get_por_id(user_data.get("id")) if user_data.get("id") is not None else None
+        if user_data.get("tipo") != "admin" or not db_user or db_user.get("tipo") != "admin":
+            return jsonify({"erro": "Acesso restrito a administradores", "sucesso": False}), 403
+        return f(*args, **kwargs)
+    return decorated
 ```
 
 ### Caso C: Proibição Estrita de Mass Assignment, Auto-elevação de Privilégio e Account Takeover (`@require_self_or_admin`)
@@ -414,6 +431,9 @@ def require_self_or_admin(f):
             return jsonify({"error": "Token inválido ou usuário inexistente"}), 401
         if not db_user.active:
             return jsonify({"error": "Usuário inativo"}), 403
+        # Revoga imediatamente tokens emitidos antes de alteração de senha
+        if not hmac.compare_digest(str(user_data.get("pwd_fp", "")), _password_fingerprint(db_user.password)):
+            return jsonify({"error": "Token revogado após alteração de credenciais"}), 401
         target_user_id = kwargs.get("user_id")
         if db_user.role != "admin" and db_user.id != target_user_id:
             return jsonify({"error": "Acesso negado: requer permissão do próprio usuário ou de um administrador"}), 403
@@ -438,8 +458,11 @@ def delete_user(user_id: int):
 # controllers/user_controller.py (em update_user após autenticação):
 if "role" in data and data["role"] != user.role and actor.role != "admin":
     return {"error": "Alteração de papel não permitida para este usuário"}, 403
-if "active" in data and bool(data["active"]) != bool(user.active) and actor.role != "admin":
-    return {"error": "Alteração de status de conta restrita a administradores"}, 403
+if "active" in data:
+    if not isinstance(data["active"], bool):
+        return {"error": "Campo active deve ser booleano"}, 400
+    if data["active"] != bool(user.active) and actor.role != "admin":
+        return {"error": "Alteração de status de conta restrita a administradores"}, 403
 ```
 
 > **Checklist de Verificação de Impact (`Impact-Closure Verification`):**
@@ -492,8 +515,29 @@ async function requireAdmin(req, res, next) {
   }
 }
 
-// routes/report.routes.js
+// routes/report.routes.js e routes/user.routes.js
 router.get('/admin/financial-report', requireAdmin, getFinancialReport);
+
+// Para rotas de mutação/exclusão de contas de usuário (DELETE /api/users/:id),
+// exigir requireSelfOrAdmin (mesma validação HMAC + DB, autorizando apenas próprio id ou admin):
+async function requireSelfOrAdmin(req, res, next) {
+  try {
+    // ... valida Bearer HMAC-SHA256 e carrega dbUser ...
+    const targetId = Number(req.params.id);
+    if (!Number.isInteger(targetId) || targetId <= 0) {
+      return res.status(400).json({ error: 'ID de usuário inválido' });
+    }
+    if (dbUser.role !== 'admin' && Number(dbUser.id) !== targetId) {
+      return res.status(403).json({ error: 'Acesso negado: requer permissão do próprio usuário ou de um administrador' });
+    }
+    req.user = dbUser;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}
+
+router.delete('/users/:id', requireSelfOrAdmin, deleteUser);
 ```
 
 ---

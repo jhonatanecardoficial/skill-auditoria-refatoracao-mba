@@ -13,14 +13,15 @@ Repositório público com a entrega completa do desafio técnico de criação de
   - `ecommerce-api-legacy/.claude/skills/refactor-arch/`
   - `task-manager-api/.claude/skills/refactor-arch/`
 - **Relatórios de Auditoria da Fase 2:**
-  - `reports/audit-project-1.md` (14 achados `[F1]`–`[F14]`: 6 CRITICAL, 2 HIGH, 3 MEDIUM, 3 LOW)
-  - `reports/audit-project-2.md` (12 achados `[F1]`–`[F12]`: 5 CRITICAL, 2 HIGH, 3 MEDIUM, 2 LOW)
+  - `reports/audit-project-1.md` (15 achados `[F1]`–`[F15]`: 7 CRITICAL, 2 HIGH, 3 MEDIUM, 3 LOW)
+  - `reports/audit-project-2.md` (13 achados `[F1]`–`[F13]`: 6 CRITICAL, 2 HIGH, 3 MEDIUM, 2 LOW)
   - `reports/audit-project-3.md` (12 achados `[F1]`–`[F12]`: 4 CRITICAL, 1 HIGH, 5 MEDIUM, 2 LOW)
-- **Finding Closure Gate:** Todos os 38 achados levantados na Fase 2 foram integralmente sanados na Fase 3, com **Prova de Irreprodutibilidade do Impact (*Impact-Closure Verification*)**, blindagem contra escalação de privilégio, *account takeover* e falhas *fail-open*:
+- **Finding Closure Gate:** Todos os 40 achados levantados na Fase 2 foram integralmente sanados na Fase 3, com **Prova de Irreprodutibilidade do Impact (*Impact-Closure Verification*)**, blindagem contra escalação de privilégio, *account takeover* e falhas *fail-open*:
   - Endpoints vulneráveis de execução SQL arbitrária (`/admin/query`) foram **completamente removidos** da tabela de rotas (retornando HTTP 404).
-  - Endpoints administrativos sensíveis e destrutivos (`/admin/reset-db` no Projeto 1 e `GET /api/admin/financial-report` no Projeto 2) são protegidos por `@require_admin` / `requireAdmin` com Bearer token assinado (`itsdangerous` / HMAC-SHA256 com chave via `SECRET_KEY` ou CSPRNG efêmero), revalidação de papel administrativo diretamente no banco SQLite e trava **Fail-Closed** no reset de banco (`ENVIRONMENT` ausente assume `"production"` e retorna `403`).
-  - Endpoints públicos de cadastro (`POST /usuarios`, `POST /api/checkout`, `POST /users`) ignoram campos privilegiados (`tipo`/`role`), atribuindo sempre o papel de menor privilégio (`cliente`/`student`/`user`), `PUT /users/<id>` e `DELETE /users/<id>` no `task-manager-api` exigem autenticação Bearer assinada restrita ao próprio usuário ou administrador (`@require_self_or_admin`, prevenindo *account takeover* de contas administrativas), e `POST /login` em todos os projetos emite tokens assinados criptograficamente (sem tokens falsos literais).
-- **Suíte de Testes E2E 100% Reais (Zero Mocks):** `tests/run_all_tests.py` (23 cenários/suítes = 5 + 12 + 6 black-box subindo servidores reais `python app.py`, `node src/app.js` e `python seed.py` sem `test_client()` nem mocks, 100% aprovados)
+  - Endpoints administrativos destrutivos (`/admin/reset-db` no Projeto 1) são protegidos por `@require_admin` com Bearer token assinado (`itsdangerous` + CSPRNG), revalidação no SQLite e trava **Fail-Closed** (`ENVIRONMENT` ausente assume `"production"` e retorna `403`).
+  - Endpoints gerenciais e financeiros válidos em produção (`GET /relatorios/vendas` e `PUT /pedidos/<id>/status` no Projeto 1 via `@require_admin_auth`, e `GET /api/admin/financial-report` no Projeto 2 via `requireAdmin`) exigem Bearer token assinado e revalidação de papel `admin` no SQLite.
+  - Endpoints públicos de cadastro (`POST /usuarios`, `POST /api/checkout`, `POST /users`) ignoram campos privilegiados (`tipo`/`role`), atribuindo sempre o papel de menor privilégio (`cliente`/`student`/`user`), `POST /api/checkout` exige credencial válida ao vincular conta já existente, `PUT`/`DELETE /users/<id>` (`task-manager-api`) e `DELETE /api/users/<id>` (`ecommerce-api-legacy`) exigem autenticação Bearer assinada restrita ao próprio usuário ou administrador (`@require_self_or_admin` / `requireSelfOrAdmin`, com revogação imediata de tokens após troca de senha via fingerprint `pwd_fp`), `init_db()` migra senhas legadas em texto claro logo no boot, e `POST /login` em todos os projetos emite tokens assinados criptograficamente.
+- **Suíte de Testes E2E 100% Reais (Zero Mocks):** `tests/run_all_tests.py` (25 cenários/suítes = 6 + 13 + 6 black-box subindo servidores reais `python app.py`, `node src/app.js` e `python seed.py` sem `test_client()` nem mocks, 100% aprovados)
 - **Documentação de Testes:** `TESTES.md`
 
 ---
@@ -43,10 +44,10 @@ skill-auditoria-refatoracao-mba/
 │   │       └── refactoring-playbook.md    # 12 padrões de transformação com antes/depois
 │   ├── src/                               # Arquitetura MVC refatorada
 │   │   ├── config/settings.py             # Configurações fail-closed e CSPRNG efêmero
-│   │   ├── database/connection.py         # Gerenciamento de conexão e transações
+│   │   ├── database/connection.py         # Gerenciamento de conexão, transações e migração de senhas no boot
 │   │   ├── models/                        # Camada de dados pura (Zero SQL nos controllers)
 │   │   │   ├── produto.py                 # Consultas parametrizadas
-│   │   │   ├── usuario.py                 # Hashing Werkzeug, hmac e proteção de senhas
+│   │   │   ├── usuario.py                 # Hashing Werkzeug puro (zero texto claro) e proteção de senhas
 │   │   │   ├── pedido.py                  # Transações atômicas, constantes e zero N+1
 │   │   │   ├── admin.py                   # AdminModel para reset transacional seguro
 │   │   │   └── health.py                  # HealthModel (abstração de métricas)
@@ -60,10 +61,10 @@ skill-auditoria-refatoracao-mba/
 │   │   ├── services/                      # Serviços de domínio desacoplados
 │   │   │   ├── pedido_service.py          # Regras comerciais de pedidos
 │   │   │   └── notification_service.py    # Despacho estruturado de notificações
-│   │   ├── routes/                        # Blueprints modulares (sem /admin/query)
+│   │   ├── routes/                        # Blueprints modulares (sem /admin/query; rotas admin/gerenciais protegidas)
 │   │   │   └── admin_routes.py            # /admin/reset-db protegido por @require_admin
 │   │   ├── middlewares/                   # Middlewares globais
-│   │   │   ├── auth_middleware.py         # @require_admin (fail-closed + revalidação DB + itsdangerous)
+│   │   │   ├── auth_middleware.py         # @require_admin (fail-closed) e @require_admin_auth (produção)
 │   │   │   └── error_handler.py           # Tratamento global sem vazamento de stack trace
 │   │   └── app.py                         # Application Factory
 │   ├── app.py                             # Entrypoint da aplicação
@@ -88,12 +89,12 @@ skill-auditoria-refatoracao-mba/
 │   │   │   └── audit.model.js
 │   │   ├── controllers/
 │   │   │   ├── auth.controller.js         # Login com emissão de token HMAC-SHA256
-│   │   │   ├── checkout.controller.js     # Nomes semânticos, BoundedCache, papel fixo 'student'
+│   │   │   ├── checkout.controller.js     # Nomes semânticos, BoundedCache, papel fixo 'student' e auth em conta existente
 │   │   │   ├── report.controller.js       # Relatório financeiro via ReportModel
-│   │   │   └── user.controller.js         # Proteção contra exclusão de contas admin
-│   │   ├── routes/                        # Express Routers (report.routes.js com requireAdmin)
+│   │   │   └── user.controller.js         # Proteção self-or-admin e bloqueio de exclusão de contas admin
+│   │   ├── routes/                        # Express Routers (requireAdmin + requireSelfOrAdmin)
 │   │   ├── middlewares/
-│   │   │   ├── authMiddleware.js          # Guard requireAdmin com revalidação no SQLite
+│   │   │   ├── authMiddleware.js          # Guards requireAdmin e requireSelfOrAdmin com revalidação no SQLite
 │   │   │   └── errorHandler.js            # Respostas de erro padronizadas em JSON
 │   │   ├── AppManager.js                  # Fachada delegadora de compatibilidade
 │   │   ├── utils.js                       # BoundedCache (max 500 itens) sem memory leak
@@ -109,10 +110,10 @@ skill-auditoria-refatoracao-mba/
 │   │   └── settings.py                    # Classe Config fail-closed com SMTP e secretKey CSPRNG
 │   ├── controllers/                       # Camada Controller desacoplada das rotas
 │   │   ├── task_controller.py             # Validação de query params e reuso de helpers
-│   │   ├── user_controller.py             # Login com token assinado e anti-Mass Assignment
+│   │   ├── user_controller.py             # Login com pwd_fp, anti-Mass Assignment e validação estrita de active
 │   │   └── report_controller.py           # Agregações SQL, cor hexadecimal e zero N+1
 │   ├── middlewares/
-│   │   ├── auth_middleware.py             # Emissão/verificação itsdangerous e @require_self_or_admin
+│   │   ├── auth_middleware.py             # Token itsdangerous, @require_self_or_admin e revogação pwd_fp
 │   │   └── error_handler.py               # Manipulador centralizado sem vazamento de exceção
 │   ├── models/                            # Hashing PBKDF2/scrypt (zero MD5), SQLAlchemy 2.0
 │   ├── routes/                            # Blueprints limpos delegando aos Controllers
@@ -127,15 +128,15 @@ skill-auditoria-refatoracao-mba/
 │   └── requirements.txt
 │
 ├── reports/                               # Relatórios oficiais de auditoria (Fase 2)
-│   ├── audit-project-1.md                 # 14 achados em code-smells-project (soma exata 14)
-│   ├── audit-project-2.md                 # 12 achados em ecommerce-api-legacy (soma exata 12)
+│   ├── audit-project-1.md                 # 15 achados em code-smells-project (soma exata 15)
+│   ├── audit-project-2.md                 # 13 achados em ecommerce-api-legacy (soma exata 13)
 │   └── audit-project-3.md                 # 12 achados em task-manager-api (soma exata 12)
 │
 └── tests/                                 # Suíte unificada de testes E2E reais (Zero Mocks)
     ├── run_all_tests.py                   # Orquestrador unificado dos 3 projetos
-    ├── test_code_smells_project.py        # 5 suítes (2 processos reais + Red-Team /admin e Mass Assignment)
-    ├── test_ecommerce_api.js              # 12 cenários E2E reais (RBAC /admin, HMAC, PCI-DSS e SQLite)
-    └── test_task_manager_api.py           # 6 suítes (seed.py + app.py reais + tokens assinados + anti-Account Takeover + DB audit)
+    ├── test_code_smells_project.py        # 6 suítes (3 processos reais, Red-Team /admin, /relatorios/vendas, migração boot)
+    ├── test_ecommerce_api.js              # 13 cenários E2E reais (RBAC /admin, requireSelfOrAdmin, checkout auth, PCI-DSS)
+    └── test_task_manager_api.py           # 6 suítes (seed.py + app.py reais + tokens revogáveis + anti-Account Takeover + DB audit)
 ```
 
 ---
@@ -153,6 +154,7 @@ Antes da construção e execução da skill, foi conduzida uma análise manual a
 | **CRITICAL** | SQL Injection Generalizado | `models.py:28, 48-50, 58, 109, 140, 149, 158, 188, 280, 289` | Interpolação direta de strings em queries SQL. Permite extração arbitrária de dados e bypass total de autenticação. |
 | **CRITICAL** | Execução Arbitrária de SQL em Endpoint Administrativo | `app.py:59-78` | Rota `/admin/query` recebe comandos SQL do cliente e executa diretamente no banco (`cursor.execute(query)`), configurando um backdoor grave. |
 | **CRITICAL** | Endpoint Destrutivo de Reset de Banco Sem Autenticação | `app.py:47-58` | Rota `/admin/reset-db` apaga todas as tabelas do sistema sem checagem de permissão ou token. |
+| **CRITICAL** | Endpoints Gerenciais de Faturamento e Status de Pedido Sem Autenticação | `app.py:26, 28`, `controllers.py:237-262` | Rotas `GET /relatorios/vendas` e `PUT /pedidos/<id>/status` expõem faturamento consolidado e permitem alterar status de pedidos sem autenticação administrativa. |
 | **CRITICAL** | Credenciais Hardcoded e Vazamento de Dados Sensíveis | `app.py:7`, `controllers.py:287-290` | `SECRET_KEY = "minha-chave-super-secreta-123"` gravada em código; rota `/health` vaza `secret_key` e caminhos internos no JSON. |
 | **CRITICAL** | Senhas Armazenadas e Retornadas em Texto Claro | `models.py:83, 99, 110, 128` | Senhas salvas sem hashing e expostas no payload de retorno da API. |
 | **CRITICAL** | God Module / Violação Total de SRP | `models.py:1-314` | Módulo acumula persistência, conexões, regras de estoque, processamento de pedidos e relatórios de 4 domínios diferentes. |
@@ -175,11 +177,12 @@ Antes da construção e execução da skill, foi conduzida uma análise manual a
 | **CRITICAL** | Criptografia Quebrada / Pseudo-Hash e Seed em Texto Claro | `src/utils.js:17-23`, `src/AppManager.js:18, 68` | Função `badCrypto` trunca saída Base64 em 10 caracteres sem salt, e seed inicial grava senha `'123'` em texto puro. |
 | **CRITICAL** | Vazamento de Dados de Cartão e Chave nos Logs (PCI-DSS) | `src/AppManager.js:45` | Impressão no console do número completo do cartão de crédito e chave do gateway (`console.log`), violando PCI-DSS e LGPD. |
 | **CRITICAL** | Endpoint Administrativo de Relatório Financeiro Sem Autenticação | `src/AppManager.js:80-129` | Rota `/api/admin/financial-report` expõe publicamente faturamento por curso, nomes de alunos e pagamentos sem nenhum token ou RBAC. |
+| **CRITICAL** | Endpoint Destrutivo de Exclusão de Usuários Sem Autenticação | `src/AppManager.js:131-137` | Rota `DELETE /api/users/:id` apaga contas de alunos sem exigir autenticação Bearer ou autorização do próprio usuário/admin, destruindo dados financeiros em cascata. |
 | **CRITICAL** | God Class / Violação Total de Responsabilidade Única | `src/AppManager.js:1-141` | Centraliza conexão SQLite, DDL de tabelas, seeds, roteamento Express, checkout e relatórios. |
 | **HIGH** | Callback Hell / Spaghetti Assíncrono | `src/AppManager.js:37-77, 89-128` | 5 níveis de callbacks aninhados no endpoint de checkout com manipulação manual de concorrência em relatórios. |
 | **HIGH** | Estado Global Mutável em Memória | `src/utils.js:9-15`, `src/AppManager.js:59` | Variáveis globais `globalCache` e `totalRevenue` manipuladas sem sincronização ou limite de tamanho (memory leak). |
 | **MEDIUM** | N+1 Query Problem no Relatório Financeiro | `src/AppManager.js:89-125` | Para cada curso busca matrículas, e para cada matrícula busca aluno e pagamento individualmente ($1 + C + 2CE$). |
-| **MEDIUM** | Exclusão Inconsistente de Usuário com Registros Órfãos | `src/AppManager.js:131-136` | Exclui usuário na tabela `users` sem cascade, deixando registros pendentes em `enrollments` e `payments`. |
+| **MEDIUM** | Exclusão Inconsistente de Usuário com Registros Órfãos | `src/AppManager.js:131-137` | Exclui usuário na tabela `users` sem cascade, deixando registros pendentes em `enrollments` e `payments`. |
 | **MEDIUM** | Tratamento de Erros Descentralizado em Texto Cru | `src/AppManager.js:41, 51, 55, 70, 84` | Retorno de strings cruas (`"Erro DB"`) sem middleware centralizado nem padronização JSON. |
 | **LOW** | Parâmetros de Requisição e Identificadores Crípticos | `src/AppManager.js:29-35` | Variáveis de uma letra (`u`, `e`, `p`, `cid`, `cc`) prejudicando legibilidade e manutenção. |
 | **LOW** | Magic Numbers e Literais Soltos | `src/AppManager.js:19, 46, 68`, `src/utils.js:19-22` | Prefixos e constantes numéricas (`"4"`, `10000`, truncamento `10`) espalhados sem constantes nomeadas. |
@@ -193,7 +196,7 @@ Antes da construção e execução da skill, foi conduzida uma análise manual a
 | **CRITICAL** | Criptografia de Senhas Insegura com MD5 | `models/user.py:27-32` | Armazenamento de senhas via MD5 puro sem salt (`hashlib.md5(pwd.encode()).hexdigest()`), quebrado por rainbow tables. |
 | **CRITICAL** | Exposição de Senhas nas Respostas da API | `models/user.py:16-25`, `routes/user_routes.py:33` | O método `to_dict()` inclui explicitamente `'password': self.password`, retornando o hash nas respostas JSON. |
 | **CRITICAL** | Hardcoded Secret Key, SMTP em Texto Puro e Token Sem Assinatura | `app.py:13`, `services/notification_service.py:7-10`, `routes/user_routes.py:210` | `SECRET_KEY = 'super-secret-key-123'`, senha SMTP `'senha123'` em texto puro e emissão de token fake previsível (`fake-jwt-token-<id>`). |
-| **CRITICAL** | Mass Assignment, Escalação de Privilégio e Account Takeover em Rotas de Usuário | `routes/user_routes.py:52, 71-78, 108-146` | `POST /users` aceita `role: "admin"` do payload público, e `PUT /users/:id` e `DELETE /users/:id` operam sem autenticação, permitindo alteração de `role` e troca de e-mail/senha de contas administrativas existentes. |
+| **CRITICAL** | Mass Assignment, Escalação de Privilégio e Account Takeover em Rotas de Usuário | `routes/user_routes.py:52, 71-78, 92-132, 134-151` | `POST /users` aceita `role: "admin"` do payload público, e `PUT /users/:id` e `DELETE /users/:id` operam sem autenticação, permitindo alteração de `role` e troca de e-mail/senha de contas administrativas existentes. |
 | **HIGH** | Fat Routes e Violação de Separação de Responsabilidades | `routes/task_routes.py:86-223`, `routes/report_routes.py:13-155` | Rotas acopladas a transações do ORM (`db.session`), validações manuais e cálculos complexos sem Controllers. |
 | **MEDIUM** | N+1 Query Problem em Listagens e Relatórios | `routes/task_routes.py:41-58`, `routes/report_routes.py:53-68, 159-163` | Em `GET /tasks`, executa queries separadas por tarefa para usuário e categoria. Em `/reports/summary` e `/categories`, faz queries por usuário e categoria. |
 | **MEDIUM** | Uso de APIs Obsoletas / Depreciadas | `models/user.py:14`, `routes/task_routes.py:42, 67`, `notification_service.py:35` | Uso de `datetime.utcnow()` (depreciada no Python 3.12+) e `Model.query.get(id)` (depreciada no SQLAlchemy 2.0). |
@@ -275,6 +278,7 @@ O catálogo (`references/anti-patterns-catalog.md`) reúne **12 anti-patterns** 
 - **Desafio 4 — Isolamento de conexões de banco em testes no Flask:** O singleton global de conexão impedia injetar bancos de teste limpos entre suítes.
   - *Solução:* Vinculação da conexão ao `flask.g` respeitando `current_app.config.get("DATABASE_PATH")` e propagação explícita de `ENVIRONMENT` no `create_app()`.
 - **Observação de Escopo — Configuração de CORS (`CORS_ORIGINS`):** Por utilizarem autenticação stateless via header `Authorization: Bearer` (e não cookies de sessão vulneráveis a CSRF cross-origin) e manterem o escopo focado nos anti-patterns MVC/SOLID do catálogo, as APIs preservam origem permissiva por padrão para compatibilidade local, porém aceitam restrição explícita de domínios em produção via variável de ambiente `CORS_ORIGINS` em `config/settings.py`.
+- **Observação de Escopo — Preservação de Contratos Públicos de Leitura Não-Financeira:** Conforme explicitado em `references/project-analysis.md` §4, rotas originais de consulta de catálogo e produtividade operacional (`GET /produtos`, `GET /usuarios`, `GET /pedidos`, `GET /tasks`, `GET /users`, `GET /reports/summary` de tarefas — sempre omitindo senhas e segredos) foram deliberadamente mantidas com seus contratos públicos de leitura para assegurar retrocompatibilidade, enquanto todas as rotas de faturamento monetário (`GET /relatorios/vendas`, `GET /api/admin/financial-report`) e mutações sensíveis (`PUT /pedidos/<id>/status`, `PUT`/`DELETE /users/<id>`, `DELETE /api/users/<id>`, `POST /admin/reset-db`) passaram a exigir autenticação e autorização estritas.
 
 ---
 
@@ -284,8 +288,8 @@ O catálogo (`references/anti-patterns-catalog.md`) reúne **12 anti-patterns** 
 
 | Projeto | Stack Tecnológica | Total de Achados | CRITICAL | HIGH | MEDIUM | LOW | Critério Mínimo Atendido |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`code-smells-project`** | Python + Flask | **14** | 6 | 2 | 3 | 3 | ✅ ($\ge 5$ findings, $\ge 1$ CRIT/HIGH, $\ge 2$ MED, $\ge 2$ LOW) |
-| **`ecommerce-api-legacy`** | Node.js + Express | **12** | 5 | 2 | 3 | 2 | ✅ ($\ge 5$ findings, $\ge 1$ CRIT/HIGH, $\ge 2$ MED, $\ge 2$ LOW) |
+| **`code-smells-project`** | Python + Flask | **15** | 7 | 2 | 3 | 3 | ✅ ($\ge 5$ findings, $\ge 1$ CRIT/HIGH, $\ge 2$ MED, $\ge 2$ LOW) |
+| **`ecommerce-api-legacy`** | Node.js + Express | **13** | 6 | 2 | 3 | 2 | ✅ ($\ge 5$ findings, $\ge 1$ CRIT/HIGH, $\ge 2$ MED, $\ge 2$ LOW) |
 | **`task-manager-api`** | Python + Flask + SQLAlchemy | **12** | 4 | 1 | 5 | 2 | ✅ ($\ge 5$ findings, $\ge 1$ CRIT/HIGH, $\ge 2$ MED, $\ge 2$ LOW) |
 
 ### 2. Comparativo Antes e Depois da Estrutura de Diretórios
@@ -309,10 +313,10 @@ code-smells-project/
 ├── requirements.txt
 └── src/
     ├── config/settings.py           # Configurações fail-closed carregadas via os.getenv + secrets
-    ├── database/connection.py       # Context manager de conexão com PRAGMA foreign_keys = ON
+    ├── database/connection.py       # Context manager de conexão com PRAGMA foreign_keys e migração de senhas no boot
     ├── models/                      # Camada de Persistência pura
     │   ├── produto.py               # Consultas parametrizadas com placeholders ?
-    │   ├── usuario.py               # Hashing Werkzeug seguro, hmac e omissão de senhas
+    │   ├── usuario.py               # Hashing Werkzeug puro (zero texto claro) e omissão de senhas
     │   ├── pedido.py                # Transações atômicas, constantes nomeadas e zero N+1
     │   ├── admin.py                 # AdminModel com reset transacional seguro (Zero SQL em controller)
     │   └── health.py                # HealthModel (Zero SQL nos controllers)
@@ -330,11 +334,11 @@ code-smells-project/
     │   ├── admin_routes.py          # /admin/reset-db protegido com @require_admin (/admin/query REMOVIDO)
     │   ├── produto_routes.py
     │   ├── usuario_routes.py
-    │   ├── pedido_routes.py
-    │   ├── relatorio_routes.py
+    │   ├── pedido_routes.py         # PUT /pedidos/<id>/status protegido com @require_admin_auth
+    │   ├── relatorio_routes.py      # GET /relatorios/vendas protegido com @require_admin_auth
     │   └── health_routes.py
     └── middlewares/                 # Middlewares globais
-        ├── auth_middleware.py       # Serializador itsdangerous + fail-closed + revalidação DB em @require_admin
+        ├── auth_middleware.py       # Serializador itsdangerous + @require_admin e @require_admin_auth
         └── error_handler.py         # Tratamento global normalizado sem vazar exceções
 ```
 
@@ -367,12 +371,12 @@ ecommerce-api-legacy/
 │   │   └── audit.model.js
 │   ├── controllers/                 # Camada Controller
 │   │   ├── auth.controller.js       # Login HMAC-SHA256
-│   │   ├── checkout.controller.js   # Nomes semânticos, BoundedCache e async/await
+│   │   ├── checkout.controller.js   # Nomes semânticos, BoundedCache, auth de conta existente e async/await
 │   │   ├── report.controller.js     # Formatação de relatório financeiro via ReportModel
-│   │   └── user.controller.js       # Proteção contra exclusão de contas admin
-│   ├── routes/                      # Roteamento modular Express (report.routes.js com requireAdmin)
+│   │   └── user.controller.js       # Autorização self-or-admin e proteção contra exclusão de contas admin
+│   ├── routes/                      # Roteamento modular Express (requireAdmin + requireSelfOrAdmin)
 │   └── middlewares/
-│       ├── authMiddleware.js        # Proteção requireAdmin com revalidação de role no SQLite
+│       ├── authMiddleware.js        # Proteções requireAdmin e requireSelfOrAdmin com revalidação no SQLite
 │       └── errorHandler.js          # Respostas de erro padronizadas em JSON sem vazamento interno
 ├── api.http
 └── package.json
@@ -405,10 +409,10 @@ task-manager-api/
 │   └── settings.py          # Classe Config fail-closed com env vars, SMTP e secretKey CSPRNG
 ├── controllers/             # Camada Controller desacoplada
 │   ├── task_controller.py   # Validação de queries de busca e reuso de helpers
-│   ├── user_controller.py   # Login com token assinado, anti-Mass Assignment e to_dict() sem senha
+│   ├── user_controller.py   # Login com pwd_fp, anti-Mass Assignment, bool estrito em active e to_dict() sem senha
 │   └── report_controller.py # Agregações SQL, validação de cor e contagens eager sem N+1
 ├── middlewares/
-│   ├── auth_middleware.py   # Geração/validação criptográfica de tokens (itsdangerous)
+│   ├── auth_middleware.py   # Token itsdangerous + @require_self_or_admin + revogação pós-troca de senha
 │   └── error_handler.py     # Middleware centralizado para HTTPException e exceções inesperadas
 ├── models/
 │   ├── user.py              # PBKDF2/scrypt (zero MD5), remoção de senha em to_dict() e PEP 8
@@ -416,7 +420,7 @@ task-manager-api/
 │   └── category.py
 ├── routes/                  # Blueprints enxutos delegando exclusivamente aos Controllers
 │   ├── task_routes.py
-│   ├── user_routes.py
+│   ├── user_routes.py       # PUT e DELETE /users/<id> protegidos com @require_self_or_admin
 │   └── report_routes.py
 ├── services/
 │   └── notification_service.py # SMTP seguro desacoplado lendo credenciais de settings.py
@@ -431,18 +435,18 @@ task-manager-api/
 - [x] Framework detectado corretamente (Flask 3.1.1)
 - [x] Domínio da aplicação descrito corretamente (E-commerce API)
 - [x] Número de arquivos analisados condiz com a realidade (4 arquivos originais)
-- [x] Relatório segue o template definido nos arquivos de referência (`[F1]`–`[F14]`)
+- [x] Relatório segue o template definido nos arquivos de referência (`[F1]`–`[F15]`)
 - [x] Cada finding tem arquivo e linhas exatos
 - [x] Findings ordenados por severidade (CRITICAL → LOW)
-- [x] Mínimo de 5 findings identificados (14 encontrados)
+- [x] Mínimo de 5 findings identificados (15 encontrados)
 - [x] Detecção de APIs deprecated incluída (se aplicável — verificada sem ocorrências legadas ativas)
 - [x] Skill pausa e pede confirmação antes da Fase 3
 - [x] Estrutura de diretórios segue padrão MVC
 - [x] Configuração extraída para módulo de config (sem hardcoded)
-- [x] Models criados para abstrair dados (Zero SQL em controllers)
+- [x] Models criados para abstrair dados (Zero SQL em controllers; migração de senhas no boot em `init_db`)
 - [x] Views/Routes separadas para roteamento
 - [x] Controllers concentram o fluxo da aplicação
-- [x] Finding Closure Gate: `/admin/query` removido (404) e `/admin/reset-db` protegido por `@require_admin` + ambiente
+- [x] Finding Closure Gate: `/admin/query` removido (404), `/admin/reset-db` protegido por `@require_admin` + ambiente, `GET /relatorios/vendas` e `PUT /pedidos/<id>/status` protegidos por `@require_admin_auth`
 - [x] Error handling centralizado sem vazamento de stack trace
 - [x] Entry point claro
 - [x] Aplicação inicia sem erros
@@ -453,24 +457,24 @@ task-manager-api/
 - [x] Framework detectado corretamente (Express 4.18)
 - [x] Domínio da aplicação descrito corretamente (LMS E-commerce API com checkout)
 - [x] Número de arquivos analisados condiz com a realidade (3 arquivos originais)
-- [x] Relatório segue o template definido nos arquivos de referência (`[F1]`–`[F12]`)
+- [x] Relatório segue o template definido nos arquivos de referência (`[F1]`–`[F13]`)
 - [x] Cada finding tem arquivo e linhas exatos
 - [x] Findings ordenados por severidade (CRITICAL → LOW)
-- [x] Mínimo de 5 findings identificados (12 encontrados)
+- [x] Mínimo de 5 findings identificados (13 encontrados)
 - [x] Detecção de APIs deprecated incluída (se aplicável — verificada migração para Promises/`async/await`)
 - [x] Skill pausa e pede confirmação antes da Fase 3
 - [x] Estrutura de diretórios segue padrão MVC
 - [x] Configuração extraída para módulo de config (fail-closed + CSPRNG, sem hardcoded)
 - [x] Models criados para abstrair dados (incluindo `ReportModel`)
-- [x] Views/Routes separadas para roteamento (`report.routes.js` protegido com `requireAdmin` HMAC-SHA256)
-- [x] Controllers concentram o fluxo da aplicação (anti-Mass Assignment + proteção contra remoção de admin)
+- [x] Views/Routes separadas para roteamento (`report.routes.js` com `requireAdmin` e `user.routes.js` com `requireSelfOrAdmin` HMAC-SHA256)
+- [x] Controllers concentram o fluxo da aplicação (anti-Mass Assignment, auth em conta existente no checkout e proteção contra remoção de admin)
 - [x] Callback Hell eliminado com Promises e `async/await`
 - [x] Senhas de seed hasheadas com salt PBKDF2 e deleção em lote sem N+1
 - [x] Cache global mutável substituído por `BoundedCache` integrado ao checkout
 - [x] Error handling centralizado
 - [x] Entry point claro
 - [x] Aplicação inicia sem erros
-- [x] Endpoints respondem corretamente (incluindo fluxo autenticado em `/api/login` + `/api/admin/financial-report`)
+- [x] Endpoints respondem corretamente (incluindo fluxo autenticado em `/api/login`, `/api/admin/financial-report` e `DELETE /api/users/:id`)
 
 #### Checklist de Validação — `task-manager-api`
 - [x] Linguagem detectada corretamente (Python 3)
@@ -501,9 +505,9 @@ task-manager-api/
 EXECUTANDO: D:\Ecard\MBA\skill-auditoria-refatoracao-mba\venv\Scripts\python.exe -m unittest tests/test_code_smells_project.py
 DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
 =======================================================
-.....
+......
 ----------------------------------------------------------------------
-Ran 5 tests in 7.128s
+Ran 6 tests in 9.159s
 
 OK
 
@@ -534,11 +538,13 @@ DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
   -> OK: 404 retornado para curso invalido.
 [TEST 10] POST /api/login admin + GET /api/admin/financial-report -> 200
   -> OK: Relatorio financeiro protegido respondendo 200 para admin autenticado.
-[TEST 11] Protecao contra DELETE /api/users/2 (admin) + DELETE /api/users/1 sem orfaos
-  -> OK: Exclusao em cascata comprovada e conta admin preservada.
-[TEST 12] Auditoria PCI-DSS no stdout real e PBKDF2/roles no SQLite em disco
+[TEST 11] Red-Team requireSelfOrAdmin em DELETE /api/users/:id + exclusao sem orfaos
+  -> OK: requireSelfOrAdmin, cascata sem orfaos e protecao admin validados.
+[TEST 12] Red-Team POST /api/checkout para conta existente exige credencial valida
+  -> OK: Conta existente protegida no checkout contra sequestro sem senha.
+[TEST 13] Auditoria PCI-DSS no stdout real e PBKDF2/roles no SQLite em disco
   -> OK: Logs PCI-DSS limpos, 100% PBKDF2 e menor privilegio no SQLite real.
---- Todos os 12 testes E2E reais de ecommerce-api-legacy foram aprovados! ---
+--- Todos os 13 testes E2E reais de ecommerce-api-legacy foram aprovados! ---
 
 ✅ Sucesso em ecommerce-api-legacy
 
@@ -548,7 +554,7 @@ DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
 =======================================================
 ......
 ----------------------------------------------------------------------
-Ran 6 tests in 9.441s
+Ran 6 tests in 8.311s
 
 OK
 
@@ -644,10 +650,10 @@ python tests/run_all_tests.py
 | Critério Estabelecido | Meta | Resultado Obtido |
 | :--- | :---: | :---: |
 | **Fase 1: Detecção de Stack** | 3 / 3 Projetos | **3 / 3 Aprovados** |
-| **Fase 2: Relatórios com $\ge 5$ achados** | 3 / 3 Projetos | **3 / 3 Aprovados** (14, 12 e 12 achados = 38 totais) |
+| **Fase 2: Relatórios com $\ge 5$ achados** | 3 / 3 Projetos | **3 / 3 Aprovados** (15, 13 e 12 achados = 40 totais) |
 | **Fase 2: Cotas Mínimas ($\ge 1$ CRIT/HIGH, $\ge 2$ MED, $\ge 2$ LOW)** | 3 / 3 Projetos | **3 / 3 Aprovados em todos os projetos** |
 | **Fase 2: Pausa explícita `[y/n]` antes de refatorar** | Obrigatório | **Implementado no template e SKILL.md** |
-| **Fase 3: Finding Closure Gate (Resolução 1:1)** | Obrigatório | **100% dos 38 achados corrigidos na Fase 3** |
+| **Fase 3: Finding Closure Gate (Resolução 1:1 + Impact-Closure)** | Obrigatório | **100% dos 40 achados corrigidos na Fase 3** |
 | **Fase 3: Remoção de Backdoors SQL** | Obrigatório | **`/admin/query` eliminado (retorna 404)** |
-| **Fase 3: Proteção de Endpoints Administrativos (`/admin*`)** | Obrigatório | **`/admin/reset-db` (`@require_admin` + Fail-Closed) e `/api/admin/financial-report` (`requireAdmin` HMAC-SHA256 + revalidação DB)** |
-| **Fase 3: Aplicação funciona após refatoração** | 3 / 3 Projetos | **3 / 3 Aprovados** (23 suítes/cenários = 5 + 12 + 6 E2E reais sem mocks) |
+| **Fase 3: Proteção de Endpoints Críticos (`/admin*`, Financeiro e Usuários)** | Obrigatório | **`/admin/reset-db` (`@require_admin` + Fail-Closed), `/relatorios/vendas` e `PUT /pedidos/<id>/status` (`@require_admin_auth`), `/api/admin/financial-report` (`requireAdmin`), `PUT`/`DELETE /users/<id>` (`@require_self_or_admin` + `pwd_fp`) e `DELETE /api/users/<id>` (`requireSelfOrAdmin`)** |
+| **Fase 3: Aplicação funciona após refatoração** | 3 / 3 Projetos | **3 / 3 Aprovados** (25 suítes/cenários = 6 + 13 + 6 E2E reais sem mocks) |

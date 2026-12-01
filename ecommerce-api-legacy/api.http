@@ -37,5 +37,6 @@ Content-Type: application/json
 GET {{baseUrl}}/api/admin/financial-report
 Authorization: Bearer {{adminToken}}
 
-### Deletar usuário
+### Deletar usuário (protegido por requireSelfOrAdmin)
 DELETE {{baseUrl}}/api/users/1
+Authorization: Bearer {{adminToken}}

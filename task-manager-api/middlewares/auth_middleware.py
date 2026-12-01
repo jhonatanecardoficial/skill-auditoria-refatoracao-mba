@@ -1,6 +1,8 @@
 """Middleware de geração e verificação de tokens autenticados e autorização no Task Manager API."""
 
 from functools import wraps
+import hashlib
+import hmac
 import logging
 from typing import Any, Callable, Dict, Optional
 from flask import current_app, g, jsonify, request
@@ -18,13 +20,19 @@ def _get_serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(secret, salt="task-manager-auth-salt")
 
 
-def generate_auth_token(user_dict: Dict[str, Any]) -> str:
+def _password_fingerprint(password_hash: str) -> str:
+    """Calcula assinatura resumida do hash de senha para invalidar tokens após troca de senha."""
+    return hashlib.sha256((password_hash or "").encode("utf-8")).hexdigest()[:16]
+
+
+def generate_auth_token(user_dict: Dict[str, Any], password_hash: str = "") -> str:
     """Gera token assinado criptograficamente para o usuário autenticado."""
     serializer = _get_serializer()
     payload = {
         "id": user_dict.get("id"),
         "email": user_dict.get("email"),
         "role": user_dict.get("role", "user"),
+        "pwd_fp": _password_fingerprint(password_hash),
     }
     return serializer.dumps(payload)
 
@@ -64,6 +72,14 @@ def require_self_or_admin(func: Callable[..., Any]) -> Callable[..., Any]:
 
         if not db_user.active:
             return jsonify({"error": "Usuário inativo"}), 403
+
+        if not hmac.compare_digest(
+            str(user_data.get("pwd_fp", "")), _password_fingerprint(db_user.password)
+        ):
+            return (
+                jsonify({"error": "Token revogado após alteração de credenciais"}),
+                401,
+            )
 
         target_user_id = kwargs.get("user_id")
         if db_user.role != "admin" and db_user.id != target_user_id:

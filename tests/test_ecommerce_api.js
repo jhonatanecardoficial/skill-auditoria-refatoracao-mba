@@ -176,9 +176,11 @@ async function runTests() {
     assert.strictEqual(rLoginStudent.json.user.role, 'student', 'Checkout publico nunca pode criar admin');
     assert.strictEqual(rLoginStudent.json.user.pass, undefined, 'Login nao deve expor hash de senha');
 
+    const studentToken = rLoginStudent.json.token;
+
     const rStudentAdminReport = await makeRequest(baseUrl, '/api/admin/financial-report', {
       method: 'GET',
-      headers: { Authorization: `Bearer ${rLoginStudent.json.token}` }
+      headers: { Authorization: `Bearer ${studentToken}` }
     });
     assert.strictEqual(rStudentAdminReport.status, 403, `Aluno deveria receber 403, recebeu ${rStudentAdminReport.status}`);
     console.log('  -> OK: Auto-elevacao bloqueada e aluno barrado com 403 no /api/admin/financial-report.');
@@ -265,12 +267,39 @@ async function runTests() {
     assert.strictEqual(cleanArchBefore.revenue, 997);
     console.log('  -> OK: Relatorio financeiro protegido respondendo 200 para admin autenticado.');
 
-    // 11. Bloqueio de exclusao do admin (id=2 -> 403) + exclusao do aluno Leonan (id=1 -> 200) sem orfaos
-    console.log('[TEST 11] Protecao contra DELETE /api/users/2 (admin) + DELETE /api/users/1 sem orfaos');
-    const rDelAdmin = await makeRequest(baseUrl, '/api/users/2', { method: 'DELETE' });
+    // 11. Red-Team requireSelfOrAdmin em DELETE /api/users/:id + exclusao sem orfaos
+    console.log('[TEST 11] Red-Team requireSelfOrAdmin em DELETE /api/users/:id + exclusao sem orfaos');
+    const rDelNoAuth = await makeRequest(baseUrl, '/api/users/1', { method: 'DELETE' });
+    assert.strictEqual(rDelNoAuth.status, 401, `DELETE anonimo deve retornar 401, recebeu ${rDelNoAuth.status}`);
+
+    const rDelForged = await makeRequest(baseUrl, '/api/users/1', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${forgedPayload}.${forgedSig}` }
+    });
+    assert.strictEqual(rDelForged.status, 401, `DELETE com token forjado deve retornar 401, recebeu ${rDelForged.status}`);
+
+    const rDelOtherStudent = await makeRequest(baseUrl, '/api/users/1', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${studentToken}` }
+    });
+    assert.strictEqual(rDelOtherStudent.status, 403, `Aluno tentando apagar outro aluno deve receber 403, recebeu ${rDelOtherStudent.status}`);
+
+    const rDelAdminAsStudent = await makeRequest(baseUrl, '/api/users/2', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${studentToken}` }
+    });
+    assert.strictEqual(rDelAdminAsStudent.status, 403, `Aluno tentando apagar admin deve receber 403, recebeu ${rDelAdminAsStudent.status}`);
+
+    const rDelAdmin = await makeRequest(baseUrl, '/api/users/2', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
     assert.strictEqual(rDelAdmin.status, 403, `Conta admin nao pode ser excluida, recebeu ${rDelAdmin.status}`);
 
-    const r6 = await makeRequest(baseUrl, '/api/users/1', { method: 'DELETE' });
+    const r6 = await makeRequest(baseUrl, '/api/users/1', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
     assert.strictEqual(r6.status, 200);
     assert.ok(r6.body.includes('Usuário deletado'));
 
@@ -282,17 +311,80 @@ async function runTests() {
     const cleanArchAfter = rAfterDel.json.find((c) => c.course === 'Clean Architecture');
     assert.strictEqual(cleanArchAfter.revenue, 0, 'Receita do usuario deletado deve ser removida');
     assert.strictEqual(cleanArchAfter.students.length, 0, 'Nao deve restar matricula orfa');
-    console.log('  -> OK: Exclusao em cascata comprovada e conta admin preservada.');
 
-    // 12. Auditoria PCI-DSS nos logs reais e PBKDF2/roles no SQLite em disco
-    console.log('[TEST 12] Auditoria PCI-DSS no stdout real e PBKDF2/roles no SQLite em disco');
+    // Auto-exclusão legítima pelo próprio usuário + rejeição após remoção no banco
+    const rLoginSelf = await makeRequest(baseUrl, '/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'alunonum@teste.com', password: 'segredo123' })
+    });
+    assert.strictEqual(rLoginSelf.status, 200);
+    const selfId = rLoginSelf.json.user.id;
+    const selfToken = rLoginSelf.json.token;
+
+    const rDelSelf = await makeRequest(baseUrl, `/api/users/${selfId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${selfToken}` }
+    });
+    assert.strictEqual(rDelSelf.status, 200);
+
+    const rDelGhost = await makeRequest(baseUrl, `/api/users/${selfId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${selfToken}` }
+    });
+    assert.strictEqual(rDelGhost.status, 401, 'Token de usuario ja excluido deve retornar 401');
+    console.log('  -> OK: requireSelfOrAdmin, cascata sem orfaos e protecao admin validados.');
+
+    // 12. Red-Team: checkout em conta já existente exige senha válida
+    console.log('[TEST 12] Red-Team POST /api/checkout para conta existente exige credencial valida');
+    const rCheckoutNoPwd = await makeRequest(baseUrl, '/api/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        usr: 'Aluno Teste',
+        eml: 'aluno@teste.com',
+        c_id: 1,
+        card: '4111222233334444'
+      })
+    });
+    assert.strictEqual(rCheckoutNoPwd.status, 401, `Checkout sem senha em conta existente deve retornar 401, recebeu ${rCheckoutNoPwd.status}`);
+
+    const rCheckoutWrongPwd = await makeRequest(baseUrl, '/api/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        usr: 'Aluno Teste',
+        eml: 'aluno@teste.com',
+        pwd: 'senha-errada',
+        c_id: 1,
+        card: '4111222233334444'
+      })
+    });
+    assert.strictEqual(rCheckoutWrongPwd.status, 401);
+
+    const rCheckoutAuthOk = await makeRequest(baseUrl, '/api/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        usr: 'Aluno Teste',
+        eml: 'aluno@teste.com',
+        pwd: 'minhasenhaforte',
+        c_id: 1,
+        card: '4111222233334444'
+      })
+    });
+    assert.strictEqual(rCheckoutAuthOk.status, 200);
+    console.log('  -> OK: Conta existente protegida no checkout contra sequestro sem senha.');
+
+    // 13. Auditoria PCI-DSS nos logs reais e PBKDF2/roles no SQLite em disco
+    console.log('[TEST 13] Auditoria PCI-DSS no stdout real e PBKDF2/roles no SQLite em disco');
     assert.ok(logs.includes('************4444'), 'Cartao mascarado deve constar nos logs do servidor');
     assert.ok(!logs.includes('4111222233334444'), 'Numero completo do cartao VISA nunca pode vazar nos logs');
     assert.ok(!logs.includes('5111222233334444'), 'Numero completo do cartao recusado nunca pode vazar nos logs');
     assert.ok(!logs.includes('pk_live_'), 'Chave de gateway nunca pode vazar nos logs');
 
     const dbUsers = await readUsersFromSqlite(dbPath);
-    assert.ok(dbUsers.length >= 3, 'Banco SQLite real deve conter usuarios cadastrados');
+    assert.ok(dbUsers.length >= 2, 'Banco SQLite real deve conter usuarios cadastrados');
     for (const u of dbUsers) {
       assert.match(u.pass, /^[0-9a-f]{32}:[0-9a-f]{64}$/, `Senha em texto claro ou formato fraco para ${u.email}`);
       if (u.email === 'admin@fullcycle.com.br') {
@@ -302,7 +394,7 @@ async function runTests() {
       }
     }
     console.log('  -> OK: Logs PCI-DSS limpos, 100% PBKDF2 e menor privilegio no SQLite real.');
-    console.log('--- Todos os 12 testes E2E reais de ecommerce-api-legacy foram aprovados! ---');
+    console.log('--- Todos os 13 testes E2E reais de ecommerce-api-legacy foram aprovados! ---');
   } finally {
     if (serverProc.exitCode === null) {
       serverProc.kill();

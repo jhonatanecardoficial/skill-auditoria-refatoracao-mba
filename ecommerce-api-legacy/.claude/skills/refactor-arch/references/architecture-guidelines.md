@@ -50,7 +50,7 @@ src/
 - Orquestrar as chamadas aos Models ou Services.
 - Decidir qual código de status HTTP retornar (`200`, `201`, `400`, `401`, `403`, `404`, `500`).
 - **NÃO DEVE:** Executar queries SQL diretas (`cursor.execute`, `db.run`, `SELECT ...`), conter concatenação de strings de banco ou acessar diretamente conexões de baixo nível (queries devem pertencer exclusivamente aos Models).
-- **NÃO DEVE (Anti-Mass Assignment / BOLA / Account Takeover — OWASP API1:2023 & API3:2023):** Aceitar campos privilegiados (`tipo`, `role`, `is_admin`) oriundos do payload JSON em endpoints públicos de cadastro (`POST /usuarios`, `POST /users`), nem permitir edição/remoção de contas (`PUT`/`DELETE /users/:id`) sem autenticação e autorização estrita do próprio usuário ou de um administrador (prevenindo troca de e-mail/senha de administradores existentes e auto-promoção de privilégios).
+- **NÃO DEVE (Anti-Mass Assignment / BOLA / Account Takeover — OWASP API1:2023 & API3:2023):** Aceitar campos privilegiados (`tipo`, `role`, `is_admin`) oriundos do payload JSON em endpoints públicos de cadastro (`POST /usuarios`, `POST /users`), vincular checkouts públicos a contas já existentes sem validar a senha, nem permitir edição/remoção de contas (`PUT`/`DELETE /users/:id`, `DELETE /api/users/:id`) sem autenticação e autorização estrita do próprio usuário ou de um administrador (prevenindo troca de e-mail/senha de administradores existentes, exclusão indevida de contas e auto-promoção de privilégios).
 
 ### 3.3 Camada View / Routes (`views/` ou `routes/`)
 - Mapear a URL e verbo HTTP (`GET`, `POST`, `PUT`, `DELETE`) para a função de Controller correspondente.
@@ -67,8 +67,9 @@ src/
 ### 3.5 Middlewares e Error Handling (`middlewares/`)
 - Centralizar o tratamento de exceções e respostas de erro uniformes em JSON sem expor stack traces.
 - Gerenciar headers de CORS, autenticação ou logging compartilhado.
-- Middlewares de proteção administrativa (`@require_admin`) DEVEM aplicar cumulativamente: trava de ambiente *fail-closed* (`env in ('development', 'testing')`), validação criptográfica da assinatura do token Bearer e **revalidação do usuário e de seu papel administrativo no banco de dados**.
-- Middlewares de proteção de conta (`@require_self_or_admin`) para rotas de atualização/exclusão de usuários (`PUT`/`DELETE /users/:id`) DEVEM validar o token Bearer assinado, revalidar a existência e o status ativo (`active == True`) do usuário no banco de dados, e restringir a operação ao **próprio usuário (`current_user.id == target_id`) ou administrador (`current_user.role == 'admin'`)** (retornando `401` se não autenticado/inválido e `403` para terceiros não-admin).
+- Middlewares de proteção administrativa destrutiva (`@require_admin`) DEVEM aplicar cumulativamente: trava de ambiente *fail-closed* (`env in ('development', 'testing')`), validação criptográfica da assinatura do token Bearer e **revalidação do usuário e de seu papel administrativo no banco de dados**.
+- Middlewares de proteção gerencial em produção (`@require_admin_auth` / `requireAdmin`) para rotas como relatórios financeiros (`GET /relatorios/vendas`, `GET /api/admin/financial-report`) e mutação de status operacional (`PUT /pedidos/:id/status`) DEVEM exigir validação criptográfica do token Bearer e **revalidação do papel administrativo no banco de dados** (sem bloquear o ambiente `production`).
+- Middlewares de proteção de conta (`@require_self_or_admin` / `requireSelfOrAdmin`) para rotas de atualização/exclusão de usuários (`PUT`/`DELETE /users/:id`, `DELETE /api/users/:id`) DEVEM validar o token Bearer assinado, revalidar a existência, o status ativo (`active == True`) e o fingerprint do hash da senha no banco de dados (revogando tokens anteriores após alteração de senha), e restringir a operação ao **próprio usuário (`current_user.id == target_id`) ou administrador (`current_user.role == 'admin'`)** (retornando `401` se não autenticado/inválido/revogado e `403` para terceiros não-admin).
 
 ### 3.6 Composition Root (`app.py` / `app.js`)
 - Criar a instância principal da aplicação (`app`).

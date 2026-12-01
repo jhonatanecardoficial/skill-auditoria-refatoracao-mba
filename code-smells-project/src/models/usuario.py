@@ -3,7 +3,6 @@
 Implementa hashing seguro de senhas com Werkzeug e proteção contra SQL Injection.
 """
 
-import hmac
 from typing import Any, Dict, List, Optional
 from werkzeug.security import generate_password_hash, check_password_hash
 from src.database.connection import get_db
@@ -70,9 +69,7 @@ class UsuarioModel:
 
     @staticmethod
     def autenticar(email: str, senha: str) -> Optional[Dict[str, Any]]:
-        """Autentica o usuário comparando a senha com o hash seguro armazenado.
-
-        Suporta retrocompatibilidade com hashes ou senhas legadas, promovendo migração automática.
+        """Autentica o usuário comparando a senha exclusivamente com o hash seguro armazenado.
 
         Args:
             email: Email cadastrado.
@@ -93,25 +90,9 @@ class UsuarioModel:
 
         is_valid = False
         try:
-            is_valid = check_password_hash(stored_password, senha)
+            is_valid = bool(stored_password) and check_password_hash(stored_password, senha)
         except Exception:
             is_valid = False
-
-        # Fallback exclusivo para senhas de seed pré-existentes em texto plano (migração segura)
-        if (
-            not is_valid
-            and stored_password
-            and not stored_password.startswith(("scrypt:", "pbkdf2:"))
-            and hmac.compare_digest(stored_password, senha)
-        ):
-            is_valid = True
-            # Atualiza para hash seguro automaticamente
-            novo_hash = generate_password_hash(senha)
-            cursor.execute(
-                "UPDATE usuarios SET senha = ? WHERE id = ?",
-                (novo_hash, user_dict["id"]),
-            )
-            db.commit()
 
         if is_valid:
             return {

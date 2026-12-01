@@ -9,13 +9,13 @@ Este documento consolida a metodologia **100% Black-Box E2E sem mocks**, a cober
 Nenhum teste desta suíte utiliza `app.test_client()`, `test_config`, bancos `:memory:` substitutos ou simulação de variáveis de ambiente favoráveis:
 - Cada aplicação é iniciada em **subprocesso real independente** (`python app.py`, `node src/app.js`, `python seed.py` + `python app.py`) escutando em porta TCP real e gravando em arquivo SQLite real em disco temporário.
 - O ambiente de inicialização é explicitamente limpo (`ENVIRONMENT`, `NODE_ENV`, `SECRET_KEY`, `DB_PASS`, `PAYMENT_GATEWAY_KEY`, `SMTP_PASSWORD` removidos) para comprovar comportamento **Fail-Closed** real em produção.
-- Além dos contratos funcionais, a suíte executa cadeias reais de ataque (*Red-Team*): **Mass Assignment** (`POST /usuarios` com `"tipo": "admin"`, `POST /api/checkout` com `"role": "admin"` e `POST`/`PUT /users` com `"role": "admin"`), proteção de rotas administrativas (`/admin/reset-db` e `/api/admin/financial-report`), **forja offline de token**, **SQL Injection**, **quantidades negativas/booleanas**, **vazamento PCI-DSS em `stdout`/`stderr`** e inspeção direta dos hashes e papéis nos arquivos `.db` em disco.
+- Além dos contratos funcionais, a suíte executa cadeias reais de ataque (*Red-Team*): **Mass Assignment** (`POST /usuarios` com `"tipo": "admin"`, `POST /api/checkout` com `"role": "admin"` e `POST`/`PUT /users` com `"role": "admin"`), proteção de rotas administrativas e financeiras (`/admin/reset-db`, `/relatorios/vendas`, `PUT /pedidos/<id>/status` e `/api/admin/financial-report`), autorização `self-or-admin` em `PUT`/`DELETE /users/:id` e `DELETE /api/users/:id`, revogação imediata de token após alteração de senha, credencial no checkout para conta existente, migração automática de senhas legadas em texto claro no boot (`init_db`), **forja offline de token**, **SQL Injection**, **quantidades negativas/booleanas**, **vazamento PCI-DSS em `stdout`/`stderr`** e inspeção direta dos hashes e papéis nos arquivos `.db` em disco.
 
 | Projeto | Stack Tecnológica | Arquivo de Teste | Suítes / Cenários E2E Reais | Status |
 | :--- | :--- | :--- | :---: | :---: |
-| **Project 1 (`code-smells-project`)** | Python 3 + Flask | `tests/test_code_smells_project.py` | 5 suítes (2 processos reais + Red-Team) | **100% Aprovado** |
-| **Project 2 (`ecommerce-api-legacy`)** | Node.js + Express | `tests/test_ecommerce_api.js` | 12 cenários E2E reais + RBAC/HMAC + PCI-DSS/DB | **100% Aprovado** |
-| **Project 3 (`task-manager-api`)** | Python 3 + Flask + SQLAlchemy | `tests/test_task_manager_api.py` | 6 suítes (`seed.py` + `app.py` + anti-Account Takeover) | **100% Aprovado** |
+| **Project 1 (`code-smells-project`)** | Python 3 + Flask | `tests/test_code_smells_project.py` | 6 suítes (3 processos reais + Red-Team + boot migration) | **100% Aprovado** |
+| **Project 2 (`ecommerce-api-legacy`)** | Node.js + Express | `tests/test_ecommerce_api.js` | 13 cenários E2E reais + RBAC/HMAC + self-or-admin + PCI-DSS | **100% Aprovado** |
+| **Project 3 (`task-manager-api`)** | Python 3 + Flask + SQLAlchemy | `tests/test_task_manager_api.py` | 6 suítes (`seed.py` + `app.py` + anti-Account Takeover + `pwd_fp`) | **100% Aprovado** |
 
 ---
 
@@ -32,8 +32,9 @@ Nenhum teste desta suíte utiliza `app.test_client()`, `test_config`, bancos `:m
   - **Backdoor, SQL Injection, Quantidade Negativa e Auditoria do SQLite em Disco:**
     - `POST /admin/query` retorna rigorosamente **`404 Not Found`**.
     - Payloads SQLi em `/produtos/busca` e `/login` são neutralizados por queries parametrizadas.
-    - `POST /pedidos` rejeita `quantidade` negativa (`-5`), zero (`0`), booleana (`True`) e `usuario_id` inexistente com `400`, preservando o estoque; atualizações de status via `PUT /pedidos/:id/status` passam por `PedidoService` e `NotificationService`.
+    - `POST /pedidos` rejeita `quantidade` negativa (`-5`), zero (`0`), booleana (`True`) e `usuario_id` inexistente com `400`, preservando o estoque; `PUT /pedidos/:id/status` e `GET /relatorios/vendas` bloqueiam anônimos (`401`) e clientes comuns (`403`) via `@require_admin_auth`, aceitando apenas `admin` autenticado (`200`) inclusive com `ENVIRONMENT=production` padrão.
     - Leitura direta da tabela `usuarios` no SQLite confirma 100% dos registros com hash `scrypt:`/`pbkdf2:`.
+  - **Servidor C (Banco Legado Pré-Existente em Texto Claro):** Comprova que `init_db()` converte imediatamente senhas legadas em texto puro para hash forte logo no boot (antes de qualquer `/login`), preservando o login da conta legada.
 - **Servidor B (`python app.py` com `ENVIRONMENT=testing` e sem `SECRET_KEY`):**
   - Requisição sem Bearer token -> **`401 Unauthorized`**.
   - Tentativa de forja offline de token com antiga chave estática -> **`401 Unauthorized`** (chave efêmera CSPRNG `secrets.token_hex(32)` ativa).
@@ -47,13 +48,13 @@ Nenhum teste desta suíte utiliza `app.test_client()`, `test_config`, bancos `:m
   - Requisição com token forjado -> **`401 Unauthorized`**.
   - Aluno criado via `POST /api/checkout` (mesmo enviando `"role": "admin"` no payload público) faz login em `POST /api/login` como `"student"` e tenta acessar `GET /api/admin/financial-report` -> **`403 Forbidden`**.
   - Administrador autenticado (`admin@fullcycle.com.br`) recebe **`200 OK`** com os dados financeiros agregados sem N+1.
-- **Proteção contra Exclusão de Admin e Integridade Referencial:** Tentativa de `DELETE /api/users/2` (admin) é bloqueada com **`403 Forbidden`**; `DELETE /api/users/1` (aluno) responde `200 OK` e o relatório financeiro subsequente confirma remoção de receitas e matrículas órfãs.
+- **Proteção `requireSelfOrAdmin` em `DELETE /api/users/:id`, Checkout Seguro e Integridade Referencial:** Tentativa de `DELETE /api/users/1` sem token ou com token forjado retorna **`401 Unauthorized`**; aluno autenticado tentando excluir outro aluno ou admin recebe **`403 Forbidden`**; exclusão de conta `admin` é bloqueada com **`403`** mesmo com token admin; exclusão autorizada do usuário 1 (pelo admin) ou auto-exclusão pelo próprio usuário responde `200 OK` removendo matrículas/pagamentos órfãos em cascata e rejeitando reuso do token do usuário removido (`401`); adicionalmente, `POST /api/checkout` para conta já existente sem senha válida retorna **`401 Unauthorized`**.
 - **Fluxos Reais de Checkout, Logs PCI-DSS e SQLite em Disco:** Valida cartão VISA (`200`), Mastercard (`400`), payload incompleto (`400`), cartão numérico JSON (`200`), curso inexistente (`404`), mascaramento `************4444` no `stdout` sem vazar cartão completo ou chave, e hashes PBKDF2 + menor privilégio (`role`) para 100% dos usuários no arquivo SQLite real.
 
 ### 2.3. Projeto 3: `task-manager-api` (`seed.py` + `app.py` Reais)
 - **Execução Real de Seed e Boot:** Popula arquivo SQLite em disco via `python seed.py` (`3 usuários`, `4 categorias`, `10 tasks`) e inicia `python app.py` sem variáveis de ambiente maquiadas.
 - **Cobertura Completa de Rotas:** Valida `/`, `/health`, `/tasks` (com `joinedload`), `/tasks/search` (incluindo `400` para `priority=invalido` e `user_id=invalido` e rejeição `400` de booleano em `priority`), `/tasks/stats`, `/users`, `/users/:id/tasks`, `/login`, `/reports/summary`, `/reports/user/:id` e CRUD `/categories` (validação `#RRGGBB`).
-- **Tokens Criptográficos, Anti-Mass Assignment, `@require_self_or_admin` e Remoção Total de MD5:** Confirma que `POST /login` emite token assinado via `middlewares/auth_middleware.py` (`itsdangerous` + `SECRET_KEY`, zero `fake-jwt-token-`), `POST /users` com `"role": "admin"` grava `"role": "user"`, `PUT /users/:id` e `DELETE /users/:id` exigem autenticação Bearer do próprio usuário ou de um administrador (`401` para anônimos/tokens forjados/usuário já removido, `403` para terceiros não-admin tentando IDOR/*account takeover* contra `joao@email.com` `id=1` ou tentando alterar `role`/`active`), nenhuma resposta expõe `"password"`, e 100% das senhas no `.db` utilizam `scrypt:`/`pbkdf2:` (zero MD5).
+- **Tokens Criptográficos, Anti-Mass Assignment, `@require_self_or_admin`, Revogação por `pwd_fp` e Remoção Total de MD5:** Confirma que `POST /login` emite token assinado via `middlewares/auth_middleware.py` (`itsdangerous` + `SECRET_KEY` + fingerprint `pwd_fp`), `POST /users` com `"role": "admin"` grava `"role": "user"`, `PUT /users/:id` e `DELETE /users/:id` exigem autenticação Bearer do próprio usuário ou de um administrador (`401` para anônimos/tokens forjados/usuário removido/token emitido antes da alteração de senha, `403` para terceiros não-admin tentando IDOR/*account takeover* contra `joao@email.com` `id=1` ou tentando alterar `role`/`active`), `PUT /users/:id` rejeita string não-booleana `"active": "false"` com `400`, nenhuma resposta expõe `"password"`, e 100% das senhas no `.db` utilizam `scrypt:`/`pbkdf2:` (zero MD5).
 - **Configuração Fail-Closed e Chave Efêmera:** Confirma `Config.ENVIRONMENT == "production"`, `Config.SMTP_PASSWORD == ""` e geração de `SECRET_KEY` distinta por processo (64 caracteres hex via `secrets.token_hex(32)`).
 
 ---
@@ -65,9 +66,9 @@ Nenhum teste desta suíte utiliza `app.test_client()`, `test_config`, bancos `:m
 EXECUTANDO: D:\Ecard\MBA\skill-auditoria-refatoracao-mba\venv\Scripts\python.exe -m unittest tests/test_code_smells_project.py
 DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
 =======================================================
-.....
+......
 ----------------------------------------------------------------------
-Ran 5 tests in 7.128s
+Ran 6 tests in 9.159s
 
 OK
 
@@ -98,11 +99,13 @@ DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
   -> OK: 404 retornado para curso invalido.
 [TEST 10] POST /api/login admin + GET /api/admin/financial-report -> 200
   -> OK: Relatorio financeiro protegido respondendo 200 para admin autenticado.
-[TEST 11] Protecao contra DELETE /api/users/2 (admin) + DELETE /api/users/1 sem orfaos
-  -> OK: Exclusao em cascata comprovada e conta admin preservada.
-[TEST 12] Auditoria PCI-DSS no stdout real e PBKDF2/roles no SQLite em disco
+[TEST 11] Red-Team requireSelfOrAdmin em DELETE /api/users/:id + exclusao sem orfaos
+  -> OK: requireSelfOrAdmin, cascata sem orfaos e protecao admin validados.
+[TEST 12] Red-Team POST /api/checkout para conta existente exige credencial valida
+  -> OK: Conta existente protegida no checkout contra sequestro sem senha.
+[TEST 13] Auditoria PCI-DSS no stdout real e PBKDF2/roles no SQLite em disco
   -> OK: Logs PCI-DSS limpos, 100% PBKDF2 e menor privilegio no SQLite real.
---- Todos os 12 testes E2E reais de ecommerce-api-legacy foram aprovados! ---
+--- Todos os 13 testes E2E reais de ecommerce-api-legacy foram aprovados! ---
 
 ✅ Sucesso em ecommerce-api-legacy
 
@@ -112,7 +115,7 @@ DIRETÓRIO: d:\Ecard\MBA\skill-auditoria-refatoracao-mba
 =======================================================
 ......
 ----------------------------------------------------------------------
-Ran 6 tests in 9.441s
+Ran 6 tests in 8.311s
 
 OK
 
@@ -129,5 +132,5 @@ OK
 
 A execução integral da suíte E2E real sem mocks comprova que:
 1. **Zero Quebras de Contrato:** Todos os endpoints preservam contratos funcionais ao subirem em processos reais (`python app.py`, `node src/app.js`, `python seed.py` + `python app.py`).
-2. **Zero Anti-Patterns Ativos e Impact-Closure Comprovado:** Todos os 14 achados do Projeto 1 (`[F1]`–`[F14]`), 12 achados do Projeto 2 (`[F1]`–`[F12]`) e 12 achados do Projeto 3 (`[F1]`–`[F12]`) — totalizando 38 achados alinhados à escala oficial — foram integralmente corrigidos e verificados contra caminhos laterais de reprodução do impacto.
-3. **Defesa Real Comprovada em Todas as Rotas Críticas:** Tanto `POST /admin/reset-db` (Projeto 1) quanto `GET /api/admin/financial-report` (Projeto 2) exigem autenticação Bearer assinada, papel administrativo revalidado no banco e defesa contra Mass Assignment, enquanto o `task-manager-api` (Projeto 3) emite tokens assinados com `itsdangerous`, protege `PUT`/`DELETE /users/<id>` via `@require_self_or_admin` contra *account takeover* e opera 100% em MVC sem MD5.
+2. **Zero Anti-Patterns Ativos e Impact-Closure Comprovado:** Todos os 15 achados do Projeto 1 (`[F1]`–`[F15]`), 13 achados do Projeto 2 (`[F1]`–`[F13]`) e 12 achados do Projeto 3 (`[F1]`–`[F12]`) — totalizando 40 achados alinhados à escala oficial — foram integralmente corrigidos e verificados contra caminhos laterais de reprodução do impacto.
+3. **Defesa Real Comprovada em Todas as Rotas Críticas:** `POST /admin/reset-db` (`@require_admin` + Fail-Closed), `GET /relatorios/vendas` e `PUT /pedidos/<id>/status` (`@require_admin_auth`), `GET /api/admin/financial-report` (`requireAdmin`), `DELETE /api/users/<id>` (`requireSelfOrAdmin`) e `PUT`/`DELETE /users/<id>` (`@require_self_or_admin` com revogação por `pwd_fp`) exigem autenticação Bearer assinada e revalidação no SQLite, operando 100% em MVC sem MD5 nem texto claro em repouso.

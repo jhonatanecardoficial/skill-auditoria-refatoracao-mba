@@ -53,9 +53,12 @@ Classificar a arquitetura atual em uma das seguintes categorias:
 ## 4. Mapeamento de Superfície de Rotas Administrativas e Sensíveis
 
 Durante a análise inicial e transição para a auditoria, mapear **todos** os endpoints HTTP expostos pela aplicação e marcar para triagem imediata de segurança (`CRITICAL`) qualquer rota que:
-- Contenha segmentos administrativos (`/admin`, `/internal`, `/debug`, `/query`, `/reset`) no path sem middleware explícito de autenticação (`Bearer` token) e verificação de papel administrativo;
-- Exponha relatórios financeiros, métricas internas de receita, listas de pagamentos ou registros de usuários sem controle de acesso compatível;
-- Crie usuários ou atualize perfis permitindo envio de campos de privilégio (`tipo`, `role`, `is_admin`) no payload público.
+- Contenha segmentos administrativos ou de manutenção (`/admin*`, `/internal*`, `/debug*`, `/query`, `/reset`) no path sem middleware explícito de autenticação (`Bearer` token) e verificação de papel administrativo;
+- Exponha relatórios financeiros e faturamento monetário consolidado (`/api/admin/financial-report`, `/relatorios/vendas`) sem autorização administrativa (`@require_admin_auth` / `requireAdmin`);
+- Execute mutações administrativas de status de pedido (`/pedidos/:id/status`) ou mutações/exclusões de contas de usuário (`PUT /users/:id`, `DELETE /users/:id`, `DELETE /api/users/:id`) sem autenticação Bearer e checagem de propriedade ou papel administrativo (`@require_self_or_admin` / `requireSelfOrAdmin` ou `@require_admin_auth`);
+- Crie usuários ou processe checkouts públicos aceitando campos privilegiados (`tipo`, `role`, `is_admin`) no payload ou vinculando novas matrículas/compras a contas já existentes sem validar a senha da conta.
+
+> **Nota de Preservação de Contrato:** Rotas originais de leitura operacional ou catálogo que não expõem senhas, segredos ou faturamento monetário consolidado (como `GET /produtos`, `GET /usuarios`, `GET /pedidos`, `GET /tasks`, `GET /users`, `GET /reports/summary` de produtividade de tarefas) preservam o contrato público de leitura (sempre omitindo campos de senha/hash) para manter compatibilidade retroativa com clientes existentes.
 
 ---
 

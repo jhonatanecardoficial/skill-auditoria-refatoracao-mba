@@ -122,8 +122,10 @@ class UserController:
             if data["role"] not in VALID_ROLES:
                 return {"error": "Papel inválido"}, 400
 
-        if "active" in data and bool(data["active"]) != bool(user.active):
-            if actor.role != "admin":
+        if "active" in data:
+            if not isinstance(data["active"], bool):
+                return {"error": "Campo active deve ser booleano"}, 400
+            if data["active"] != bool(user.active) and actor.role != "admin":
                 return {
                     "error": "Alteração de status de conta restrita a administradores"
                 }, 403
@@ -154,7 +156,7 @@ class UserController:
             user.role = data["role"]
 
         if "active" in data and actor.role == "admin":
-            user.active = bool(data["active"])
+            user.active = data["active"]
 
         try:
             db.session.commit()
@@ -254,5 +256,5 @@ class UserController:
         return {
             "message": "Login realizado com sucesso",
             "user": user.to_dict(),
-            "token": generate_auth_token(user.to_dict()),
+            "token": generate_auth_token(user.to_dict(), password_hash=user.password),
         }, 200

@@ -137,4 +137,19 @@ def init_db(db_path: Optional[str] = None) -> None:
         )
         conn.commit()
 
+    # Migra imediatamente quaisquer senhas legadas em texto puro no boot (zero texto claro em repouso)
+    cursor.execute("SELECT id, senha FROM usuarios")
+    legacy_users = [
+        (row["id"], row["senha"])
+        for row in cursor.fetchall()
+        if row["senha"] and not str(row["senha"]).startswith(("scrypt:", "pbkdf2:"))
+    ]
+    for uid, raw_pwd in legacy_users:
+        cursor.execute(
+            "UPDATE usuarios SET senha = ? WHERE id = ?",
+            (generate_password_hash(str(raw_pwd)), uid),
+        )
+    if legacy_users:
+        conn.commit()
+
     conn.close()

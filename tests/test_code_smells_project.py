@@ -403,15 +403,64 @@ class TestCodeSmellsProjectRealE2E(unittest.TestCase):
         self.assertEqual(status_allp, 200)
         self.assertGreater(len(data_allp["dados"]), 0)
 
-        status_upd, _ = _http_json(
+        # Red-Team: PUT /pedidos/<id>/status e GET /relatorios/vendas sem token -> 401
+        st_upd_noauth, _ = _http_json(
             self.base_url_a,
             "PUT",
             f"/pedidos/{ped_id}/status",
             {"status": "aprovado"},
         )
+        self.assertEqual(st_upd_noauth, 401)
+
+        st_rel_noauth, _ = _http_json(self.base_url_a, "GET", "/relatorios/vendas")
+        self.assertEqual(st_rel_noauth, 401)
+
+        # Cliente comum autenticado tentando status de pedido e relatório financeiro -> 403
+        st_cli_log, d_cli_log = _http_json(
+            self.base_url_a,
+            "POST",
+            "/login",
+            {"email": "joao@email.com", "senha": "123456"},
+        )
+        self.assertEqual(st_cli_log, 200)
+        cli_headers = {"Authorization": f"Bearer {d_cli_log['token']}"}
+
+        st_upd_cli, _ = _http_json(
+            self.base_url_a,
+            "PUT",
+            f"/pedidos/{ped_id}/status",
+            {"status": "aprovado"},
+            headers=cli_headers,
+        )
+        self.assertEqual(st_upd_cli, 403)
+
+        st_rel_cli, _ = _http_json(
+            self.base_url_a, "GET", "/relatorios/vendas", headers=cli_headers
+        )
+        self.assertEqual(st_rel_cli, 403)
+
+        # Admin autenticado (inclusive com ENVIRONMENT=production padrão) -> 200 OK
+        st_adm_log, d_adm_log = _http_json(
+            self.base_url_a,
+            "POST",
+            "/login",
+            {"email": "admin@loja.com", "senha": "admin123"},
+        )
+        self.assertEqual(st_adm_log, 200)
+        adm_headers = {"Authorization": f"Bearer {d_adm_log['token']}"}
+
+        status_upd, _ = _http_json(
+            self.base_url_a,
+            "PUT",
+            f"/pedidos/{ped_id}/status",
+            {"status": "aprovado"},
+            headers=adm_headers,
+        )
         self.assertEqual(status_upd, 200)
 
-        status_rel, data_rel = _http_json(self.base_url_a, "GET", "/relatorios/vendas")
+        status_rel, data_rel = _http_json(
+            self.base_url_a, "GET", "/relatorios/vendas", headers=adm_headers
+        )
         self.assertEqual(status_rel, 200)
         self.assertGreater(data_rel["dados"]["total_pedidos"], 0)
         self.assertGreater(data_rel["dados"]["faturamento_bruto"], 0)
@@ -517,6 +566,74 @@ class TestCodeSmellsProjectRealE2E(unittest.TestCase):
             self.assertEqual(st_recheck, 403)
         finally:
             _stop_real_server(proc_b, log_b)
+
+    def test_06_legacy_plaintext_passwords_migrated_on_boot(self):
+        """Garante que senhas legadas em texto puro em DB pré-existente são convertidas no boot."""
+        legacy_db_path = os.path.join(self.tmp_dir, "loja_legacy_plaintext.db")
+        conn = sqlite3.connect(legacy_db_path)
+        try:
+            conn.execute("""
+                CREATE TABLE produtos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    nome TEXT NOT NULL,
+                    descricao TEXT,
+                    preco REAL NOT NULL,
+                    estoque INTEGER NOT NULL,
+                    categoria TEXT NOT NULL,
+                    ativo INTEGER DEFAULT 1,
+                    criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE usuarios (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    nome TEXT NOT NULL,
+                    email TEXT UNIQUE NOT NULL,
+                    senha TEXT NOT NULL,
+                    tipo TEXT DEFAULT 'cliente',
+                    criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            conn.execute(
+                "INSERT INTO produtos (nome, descricao, preco, estoque, categoria) VALUES (?, ?, ?, ?, ?)",
+                ("Produto Legado", "Desc", 50.0, 5, "informatica"),
+            )
+            conn.execute(
+                "INSERT INTO usuarios (nome, email, senha, tipo) VALUES (?, ?, ?, ?)",
+                ("Usuario Legado", "legado@loja.com", "senha_texto_puro_123", "cliente"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        proc_leg, log_leg, base_url_leg, _ = _start_real_server(
+            self.tmp_dir, "loja_legacy_plaintext.db"
+        )
+        try:
+            # Antes de qualquer login, o registro no SQLite já deve estar com hash forte
+            check_conn = sqlite3.connect(legacy_db_path)
+            try:
+                row = check_conn.execute(
+                    "SELECT senha FROM usuarios WHERE email = ?", ("legado@loja.com",)
+                ).fetchone()
+            finally:
+                check_conn.close()
+
+            self.assertIsNotNone(row)
+            self.assertNotEqual(row[0], "senha_texto_puro_123")
+            self.assertTrue(row[0].startswith(("scrypt:", "pbkdf2:")))
+
+            # E o login continua funcionando com a senha original
+            st_leg, d_leg = _http_json(
+                base_url_leg,
+                "POST",
+                "/login",
+                {"email": "legado@loja.com", "senha": "senha_texto_puro_123"},
+            )
+            self.assertEqual(st_leg, 200)
+            self.assertEqual(d_leg["dados"]["email"], "legado@loja.com")
+        finally:
+            _stop_real_server(proc_leg, log_leg)
 
 
 if __name__ == "__main__":

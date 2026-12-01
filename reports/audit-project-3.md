@@ -29,7 +29,7 @@ Impact: Exposição de segredos de infraestrutura no repositório, forja trivial
 Recommendation: Externalizar configurações para `config/settings.py` com comportamento fail-closed (`secrets.token_hex(32)` e SMTP via env), e emitir tokens assinados criptograficamente via `middlewares/auth_middleware.py`.
 
 ### [F4] [CRITICAL] Mass Assignment, Escalação de Privilégio e Account Takeover em Rotas de Usuário
-File: routes/user_routes.py:52, 71-78, 108-146
+File: routes/user_routes.py:52, 71-78, 92-132, 134-151
 Description: O cadastro público `POST /users` aceita o campo `role` diretamente do payload JSON (permitindo auto-cadastro como `'admin'` ou `'manager'`), enquanto `PUT /users/:id` e `DELETE /users/:id` operam completamente sem autenticação, permitindo não só alterar `role` para `'admin'` como também sobrescrever e-mail e senha de contas administrativas existentes (como `joao@email.com`).
 Impact: Qualquer usuário anônimo consegue se auto-promover a administrador ou sequestrar contas administrativas existentes (*Account Takeover*).
 Recommendation: Fixar `role = "user"` em `POST /users` ignorando privilégios do payload, exigir autenticação Bearer do próprio usuário ou de um administrador (`@require_self_or_admin`) em `PUT /users/:id` e `DELETE /users/:id`, e bloquear alteração de `role` por não-admins com HTTP 403.

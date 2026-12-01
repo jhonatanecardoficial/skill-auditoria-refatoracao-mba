@@ -305,6 +305,16 @@ class TestTaskManagerAPIRealE2E(unittest.TestCase):
         )
         self.assertEqual(st_act, 403)
 
+        # String não-booleana em 'active' não pode ser coagida silenciosamente via bool("false") -> 400
+        st_act_str, _ = _http_json(
+            self.base_url,
+            "PUT",
+            f"/users/{uid}",
+            {"active": "false"},
+            headers=attacker_headers,
+        )
+        self.assertEqual(st_act_str, 400)
+
         st_verify, verified_u = _http_json(self.base_url, "GET", f"/users/{uid}")
         self.assertEqual(st_verify, 200)
         self.assertEqual(verified_u["role"], "user")
@@ -319,6 +329,16 @@ class TestTaskManagerAPIRealE2E(unittest.TestCase):
         )
         self.assertEqual(st_self_upd, 200)
         self.assertEqual(upd_u["name"], "Atacante Atualizado")
+
+        # Token antigo emitido antes da troca de senha DEVE estar revogado imediatamente -> 401
+        st_old_tok, _ = _http_json(
+            self.base_url,
+            "PUT",
+            f"/users/{uid}",
+            {"name": "Reuso Token Antigo"},
+            headers=attacker_headers,
+        )
+        self.assertEqual(st_old_tok, 401)
 
         st_new_log, d_new_log = _http_json(
             self.base_url,

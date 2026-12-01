@@ -9,7 +9,7 @@ const UserModel = require('../models/user.model');
 const EnrollmentModel = require('../models/enrollment.model');
 const PaymentModel = require('../models/payment.model');
 const AuditModel = require('../models/audit.model');
-const { hashPassword, maskCard } = require('../services/security.service');
+const { hashPassword, verifyPassword, maskCard } = require('../services/security.service');
 const { logAndCache } = require('../utils');
 
 const VISA_CARD_PREFIX = '4';
@@ -42,6 +42,9 @@ async function processCheckout(req, res, next) {
       // Regra Anti-Mass Assignment: cadastro via checkout público força papel 'student'
       userId = await UserModel.createUser(userName, email, secureHash, 'student');
     } else {
+      if (!rawPassword || !verifyPassword(String(rawPassword), user.pass)) {
+        return res.status(401).json({ error: 'Credenciais inválidas para conta já existente' });
+      }
       userId = user.id;
     }
 

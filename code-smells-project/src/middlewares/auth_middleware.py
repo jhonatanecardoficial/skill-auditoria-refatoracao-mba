@@ -63,13 +63,60 @@ def verify_auth_token(token: str, max_age: int = 86400) -> Optional[Dict[str, An
         return None
 
 
+def _verify_admin_request() -> Optional[Any]:
+    """Valida token Bearer e revalida usuário administrador no banco. Retorna resposta de erro ou None."""
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return (
+            jsonify(
+                {
+                    "erro": "Token de autenticação não fornecido",
+                    "sucesso": False,
+                }
+            ),
+            401,
+        )
+
+    token = auth_header.split(" ", 1)[1].strip()
+    user_data = verify_auth_token(token)
+    if not user_data:
+        return (
+            jsonify(
+                {
+                    "erro": "Token inválido ou expirado",
+                    "sucesso": False,
+                }
+            ),
+            401,
+        )
+
+    user_id = user_data.get("id")
+    db_user = UsuarioModel.get_por_id(user_id) if user_id is not None else None
+    if (
+        user_data.get("tipo") != "admin"
+        or not db_user
+        or db_user.get("tipo") != "admin"
+    ):
+        return (
+            jsonify(
+                {
+                    "erro": "Acesso restrito a administradores",
+                    "sucesso": False,
+                }
+            ),
+            403,
+        )
+
+    return None
+
+
 def require_admin(f):
     """Decorator para proteger endpoints administrativos destrutivos.
 
     Exige:
     1. Que o ambiente NÃO seja 'production' (bloqueia em produção);
     2. Header 'Authorization: Bearer <token>' válido;
-    3. Usuário com papel (tipo) == 'admin'.
+    3. Usuário com papel (tipo) == 'admin' revalidado no banco.
     """
 
     @wraps(f)
@@ -89,49 +136,26 @@ def require_admin(f):
                 403,
             )
 
-        # 2. Extração do token Bearer
-        auth_header = request.headers.get("Authorization", "")
-        if not auth_header or not auth_header.startswith("Bearer "):
-            return (
-                jsonify(
-                    {
-                        "erro": "Token de autenticação não fornecido",
-                        "sucesso": False,
-                    }
-                ),
-                401,
-            )
+        auth_error = _verify_admin_request()
+        if auth_error is not None:
+            return auth_error
 
-        token = auth_header.split(" ", 1)[1].strip()
-        user_data = verify_auth_token(token)
-        if not user_data:
-            return (
-                jsonify(
-                    {
-                        "erro": "Token inválido ou expirado",
-                        "sucesso": False,
-                    }
-                ),
-                401,
-            )
+        return f(*args, **kwargs)
 
-        # 3. Verificação de papel administrativo no token E revalidação no banco de dados
-        user_id = user_data.get("id")
-        db_user = UsuarioModel.get_por_id(user_id) if user_id is not None else None
-        if (
-            user_data.get("tipo") != "admin"
-            or not db_user
-            or db_user.get("tipo") != "admin"
-        ):
-            return (
-                jsonify(
-                    {
-                        "erro": "Acesso restrito a administradores",
-                        "sucesso": False,
-                    }
-                ),
-                403,
-            )
+    return decorated_function
+
+
+def require_admin_auth(f):
+    """Decorator para rotas gerenciais válidas em produção (relatórios financeiros e mutação de pedidos).
+
+    Exige Bearer token assinado e revalidação de tipo == 'admin' no banco de dados.
+    """
+
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        auth_error = _verify_admin_request()
+        if auth_error is not None:
+            return auth_error
 
         return f(*args, **kwargs)
 

@@ -2,6 +2,7 @@
 
 from flask import Blueprint
 from src.controllers import pedido_controller
+from src.middlewares.auth_middleware import require_admin_auth
 
 pedido_bp = Blueprint("pedidos", __name__)
 
@@ -26,6 +27,6 @@ pedido_bp.add_url_rule(
 pedido_bp.add_url_rule(
     "/pedidos/<int:pedido_id>/status",
     "atualizar_status_pedido",
-    pedido_controller.atualizar_status_pedido,
+    require_admin_auth(pedido_controller.atualizar_status_pedido),
     methods=["PUT"],
 )
